@@ -4,6 +4,15 @@
 
 The question is whether an unaddressed invitation reaches the subject before the topic closes. Compare two attention policies on the same synthetic stream. The clock, event order and response for each model call are fixed. The subject sees only delivered events in authorized scopes.
 
+## Edit a research branch in the console
+
+1. Sign in as an authorized administrator. Select a conversation with learned material, open **学习目录 → 开启研究模式**, and name the experiment. This freezes a scoped checkpoint for a 30-minute session bound to this administrator login.
+2. Open an expression, jargon entry, sticker, person profile or memory. Edit its label or value, give a reason and select **保存到分支**. Stickers also accept a replacement image. The lookup key of a native fact stays fixed. The original source messages, operator and revisions are available in the detail view.
+3. Choose **预览分支** to inspect the assembled input. **调用模型一次** uses the service selected for this conversation and makes one model call with a simulated sender. Previewing the input is local. Closing research mode revokes edit rights. Ordinary chat uses the mainline catalog.
+4. To apply one saved edit to the mainline, choose **预览主线修订**. The host briefly pauses writes in that conversation and displays the before and after values. Select **取消并恢复写入** to release the pause, or **提交到主线** to confirm. The preview expires after 60 seconds or when the research session ends. A version conflict requires a fresh preview. The LifeId and prior revision remain available after repair.
+
+![A scoped mainline repair preview](../../assets/screens/research.png)
+
 ## Reproduce the run
 
 From a checkout of this repository, use Rust 1.85 or newer and a C compiler. Fetch the locked dependencies once, then run offline.

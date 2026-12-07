@@ -78,13 +78,23 @@ impl Host {
             .unwrap()
     }
     fn post(&self, path: &str, body: Value) -> Response {
-        self.client
+        let mut req = self
+            .client
             .post(format!("{}{path}", self.url))
             .header("cookie", &self.cookie)
-            .header("x-aionema-request", "console")
-            .json(&body)
-            .send()
-            .unwrap()
+            .header("x-aionema-request", "console");
+        if let Some((prefix, op)) = path.split_once("/research/") {
+            if op != "start" {
+                let status = self
+                    .get(&format!("{prefix}/research"))
+                    .json::<Value>()
+                    .unwrap();
+                if let Some(branch) = status["session"]["branch"].as_str() {
+                    req = req.header("x-aionema-branch", branch);
+                }
+            }
+        }
+        req.json(&body).send().unwrap()
     }
     fn bridge(&self, path: &str, body: Value) -> Value {
         let r = self
@@ -403,4 +413,360 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
         "你好，我是 Aster。"
     );
     worker.join().unwrap();
+}
+
+#[test]
+fn research_editing_is_session_bound_for_all_five_types_and_mainline_repair_is_explicit() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let state = h.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    let base = format!("/api/rooms/{room}");
+    let lab = format!("{base}/research");
+    for (n, text) in [
+        "我的口头禅是一起看星",
+        "“星门”就是集合地点",
+        "我喜欢散步",
+        "我会带上地图",
+    ]
+    .iter()
+    .enumerate()
+    {
+        h.send(room, &n.to_string(), text, None);
+    }
+    h.send(room, "image", "星图", Some(PNG));
+    let original = h.catalog(room);
+    assert_eq!(original.len(), 5);
+    let patch = |id: &str, body: &Value| {
+        let status = h.get(&lab).json::<Value>().unwrap();
+        let mut req = h
+            .client
+            .patch(format!("{}{lab}/catalog/{id}", h.url))
+            .header("cookie", &h.cookie)
+            .header("x-aionema-request", "console");
+        if let Some(b) = status["session"]["branch"].as_str() {
+            req = req.header("x-aionema-branch", b);
+        }
+        req.json(body).send().unwrap()
+    };
+    let payload = |v: &Value| {
+        json!({"expected_version":v["version"],"label":v["label"],"detail":"实验分支的新解释","reason":"合成对照修订",
+         "image":(v["kind"]=="sticker").then_some("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGNottIGIgYIBQAazgOhq8UOpgAAAABJRU5ErkJggg==")})
+    };
+    let first = original[0]["id"].as_str().unwrap();
+    assert_eq!(patch(first, &payload(&original[0])).status(), 409);
+    let opened = h
+        .post(
+            &format!("{lab}/start"),
+            json!({"experiment":"catalog-contrast"}),
+        )
+        .json::<Value>()
+        .unwrap();
+    assert!(opened["session"]["branch"].is_string());
+    let other_cookie = h.login(ADMIN);
+    let other = h
+        .client
+        .get(format!("{}{lab}/catalog", h.url))
+        .header("cookie", &other_cookie)
+        .send()
+        .unwrap();
+    assert_eq!(other.status(), 409);
+    let mut branch_digest = String::new();
+    for item in &original {
+        let id = item["id"].as_str().unwrap();
+        let reply = patch(id, &payload(item));
+        assert_eq!(reply.status(), 200);
+        let modified = reply.json::<Value>().unwrap();
+        assert_eq!(modified["item"]["basis"], "research_edit");
+        assert_eq!(modified["operator"], "deployer");
+        assert_eq!(patch(id, &payload(item)).status(), 409);
+        if item["kind"] == "sticker" {
+            branch_digest = modified["item"]["media"]["digest"].as_str().unwrap().into();
+        }
+    }
+    assert_eq!(h.catalog(room), original);
+    assert_eq!(h.get(&format!("{lab}/media/{branch_digest}")).status(), 200);
+    assert_eq!(
+        h.get(&format!("{base}/media/{branch_digest}")).status(),
+        404
+    );
+    let input = h
+        .post(&format!("{lab}/context"), json!({"text":"test invitation"}))
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(
+        input["input"]["memories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|v| v.as_str().unwrap().contains("实验分支的新解释"))
+            .count(),
+        5
+    );
+    let sticker = original.iter().find(|i| i["kind"] == "sticker").unwrap();
+    let id = sticker["id"].as_str().unwrap();
+    let preview = h
+        .post(&format!("{lab}/repair/{id}/preview"), json!({}))
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(preview["before"]["detail"], "星图");
+    assert_eq!(preview["after"]["detail"], "实验分支的新解释");
+    let blocked = h
+        .client
+        .post(format!("{}{base}/messages", h.url))
+        .header("cookie", &other_cookie)
+        .header("x-aionema-request", "console")
+        .json(&json!({"id":"paused","text":"hello"}))
+        .send()
+        .unwrap();
+    assert_eq!(blocked.status(), 409);
+    let wrong = h.post(
+        &format!("{lab}/repair/{id}/apply"),
+        json!({"life_id":state["life"],"token":"wrong"}),
+    );
+    assert_eq!(wrong.status(), 409);
+    let commit = h.post(
+        &format!("{lab}/repair/{id}/apply"),
+        json!({"life_id":state["life"],"token":preview["token"]}),
+    );
+    assert_eq!(commit.status(), 200);
+    assert_eq!(h.info()["life"], state["life"]);
+    let after = h.catalog(room);
+    assert_eq!(
+        after
+            .iter()
+            .filter(|i| i["detail"] == "实验分支的新解释")
+            .count(),
+        1
+    );
+    assert_eq!(
+        h.get(&format!("{base}/media/{branch_digest}")).status(),
+        200
+    );
+    let audit = h
+        .get(&format!("{base}/catalog/{id}"))
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(audit["versions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        audit["evidence"].as_array().unwrap().last().unwrap()["kind"]["type"],
+        "research_revision"
+    );
+    assert!(h.get(&lab).json::<Value>().unwrap()["session"].is_null());
+    assert_eq!(
+        h.post(&format!("{lab}/start"), json!({"experiment":"exit-test"}))
+            .status(),
+        200
+    );
+    h.post(&format!("{lab}/close"), json!({}));
+    assert_eq!(patch(first, &payload(&original[0])).status(), 409);
+}
+
+#[test]
+fn a_native_memory_repair_retains_bitemporal_history_and_fences_old_appraisals() {
+    use aionema_gateway::{WallClock, default_scope, life_path};
+    use aionema_runtime::store::{
+        Ledger,
+        editor::{Edit, EditorIdentity},
+    };
+    use aionema_runtime::{Clock, Event, EventKind, SourceKind};
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let scope = default_scope();
+    let mut db = Ledger::open(life_path(dir.path())).unwrap();
+    let observed = WallClock.now() - 100;
+    db.observe(
+        Event {
+            version: 1,
+            id: "promise".into(),
+            scope: scope.clone(),
+            speaker: "aster".into(),
+            platform_time: Some(observed),
+            text: "Red chart".into(),
+            kind: EventKind::Statement {
+                key: "chart".into(),
+                replaces: None,
+                source: SourceKind::SelfReport,
+            },
+        },
+        &WallClock,
+    )
+    .unwrap();
+    let who = EditorIdentity {
+        operator: "test operator".into(),
+        login: "one verified test session".into(),
+        expected_branch: None,
+    };
+    db.enable_editor(
+        &who,
+        &scope,
+        "native revision",
+        WallClock.now() + 50_000,
+        &WallClock,
+    )
+    .unwrap();
+    db.edit_catalog(
+        &who,
+        &scope,
+        "fact:chart",
+        Edit {
+            expected_version: 1,
+            label: "chart".into(),
+            detail: "Blue chart".into(),
+            reason: "source correction".into(),
+            image: None,
+        },
+        &WallClock,
+    )
+    .unwrap();
+    let preview = db
+        .prepare_repair(&who, &scope, "fact:chart", &WallClock)
+        .unwrap();
+    db.apply_repair(
+        &who,
+        &scope,
+        "fact:chart",
+        &preview.token,
+        preview.life_id,
+        &WallClock,
+    )
+    .unwrap();
+    let s = db.snapshot().unwrap();
+    let rows: Vec<_> = s
+        .memory()
+        .catalog(&scope)
+        .filter(|f| f.key == "chart")
+        .collect();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].value, "Red chart");
+    assert_eq!(rows[1].value, "Blue chart");
+    assert_eq!(rows[1].source, SourceKind::ResearchEdit);
+    assert_eq!(s.birth().life_id, preview.life_id);
+    drop(h);
+}
+
+#[test]
+fn old_branch_generation_and_inflight_results_are_fenced() {
+    use aionema_gateway::{WallClock, default_scope, life_path};
+    use aionema_runtime::store::{
+        Ledger, StoreError,
+        editor::{Edit, EditorIdentity, Probe},
+        study::{StudyChoice, StudyInput, StudyModel},
+    };
+    use aionema_runtime::{Action, Clock, ModelCall, Receipt, Sender, SimulatedSender, TokenUsage};
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let state = h.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    h.send(room, "def", "夜航就是夜里散步", None);
+    let id = h.catalog(room)[0]["id"].as_str().unwrap().to_owned();
+    let mut db = Ledger::open(life_path(dir.path())).unwrap();
+    let scope = default_scope();
+    let who = EditorIdentity {
+        operator: "test".into(),
+        login: "one test login".into(),
+        expected_branch: None,
+    };
+    let old = db
+        .enable_editor(&who, &scope, "first", WallClock.now() + 50_000, &WallClock)
+        .unwrap();
+    db.disable_editor(&who, Some(&scope)).unwrap();
+    let current = db
+        .enable_editor(&who, &scope, "second", WallClock.now() + 50_000, &WallClock)
+        .unwrap();
+    let stale = EditorIdentity {
+        expected_branch: Some(old.branch),
+        ..who.clone()
+    };
+    let change = || Edit {
+        expected_version: 1,
+        label: "夜航".into(),
+        detail: "另一个释义".into(),
+        reason: "synthetic".into(),
+        image: None,
+    };
+    assert!(
+        db.edit_catalog(&stale, &scope, &id, change(), &WallClock)
+            .is_err()
+    );
+    let bound = EditorIdentity {
+        expected_branch: Some(current.branch),
+        ..who
+    };
+    struct Late<'a> {
+        db: Ledger,
+        who: &'a EditorIdentity,
+        id: &'a str,
+    }
+    impl StudyModel for Late<'_> {
+        fn choose(&mut self, i: &StudyInput) -> Result<(StudyChoice, ModelCall), String> {
+            self.db
+                .edit_catalog(
+                    self.who,
+                    i.scope(),
+                    self.id,
+                    Edit {
+                        expected_version: 1,
+                        label: "夜航".into(),
+                        detail: "另一条定义".into(),
+                        reason: "interleaved fixture".into(),
+                        image: None,
+                    },
+                    &WallClock,
+                )
+                .unwrap();
+            Ok((
+                StudyChoice::Accept("old choice".into()),
+                ModelCall {
+                    profile: "test".into(),
+                    provider: "fixture".into(),
+                    requested_model: "fixture".into(),
+                    returned_model: None,
+                    template: "test".into(),
+                    max_output_tokens: 16,
+                    temperature: None,
+                    reasoning_effort: None,
+                    usage: TokenUsage::default(),
+                },
+            ))
+        }
+    }
+    struct Sink(usize);
+    impl Sender for Sink {
+        fn send(&mut self, _: &Action) -> Receipt {
+            self.0 += 1;
+            Receipt::Delivered("simulation".into())
+        }
+    }
+    impl SimulatedSender for Sink {}
+    let mut sink = Sink(0);
+    let mut model = Late {
+        db: Ledger::open(life_path(dir.path())).unwrap(),
+        who: &bound,
+        id: &id,
+    };
+    let result = db.editor_trial(
+        &bound,
+        &scope,
+        Probe {
+            sample: "unique",
+            invitation: "What is a night walk?",
+        },
+        &WallClock,
+        &mut model,
+        &mut sink,
+    );
+    assert!(matches!(result, Err(StoreError::Stale)));
+    assert_eq!(sink.0, 0);
+    db.disable_editor(&bound, None).unwrap();
+    assert!(
+        db.enable_editor(
+            &bound,
+            &scope,
+            "revoked",
+            WallClock.now() + 10_000,
+            &WallClock
+        )
+        .is_err()
+    );
 }

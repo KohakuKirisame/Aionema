@@ -39,14 +39,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
         }
         [cmd, op, name] if cmd == "admin" && Settings::path(&data).is_file() => {
-            let settings = Settings::open(&Settings::path(&data))?;
+            let mut settings = Settings::open(&Settings::path(&data))?;
             match op.as_str() {
                 "add" => println!(
                     "Administrator token for {name} (shown once): {}",
                     settings.add_admin(name)?
                 ),
                 "revoke" => {
-                    if !settings.revoke_admin(name)? {
+                    let mut ledger =
+                        aionema_runtime::store::Ledger::open(aionema_gateway::life_path(&data))?;
+                    if !settings.revoke_admin(name, &mut ledger)? {
                         return Err(
                             HostError::Bad("unknown administrator or protected deployer").into(),
                         );

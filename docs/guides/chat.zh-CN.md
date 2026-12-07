@@ -23,6 +23,8 @@ cargo run --locked -p aionema-gateway --bin aionema -- admin revoke reviewer
 
 第一条命令显示新令牌。撤销后，该管理员已登录的浏览器会话也会失效。默认数据目录为 `aionema-data`，可用 `AIONEMA_DATA` 指定其他位置，用 `AIONEMA_LISTEN` 调整本机监听地址。首次启动也可以通过 `AIONEMA_ADMIN_TOKEN` 提供部署者自己的令牌（至少 24 个字符）。使用同一目录重启会回到原主体。群成员通过聊天平台互动，部署者可以接入独立的消息适配器。[群聊适配器契约](adapter.zh-CN.md)
 
+管理员可从学习目录手动开启隔离编辑分支。[研究编辑与主线修订](research.zh-CN.md)
+
 ## 重放一段合成群聊
 
 准备好 Git、带 Cargo 的 Rust 1.85 或更新版本，以及用于编译内置 SQLite 的 C 编译器。首次构建会下载锁定的依赖。

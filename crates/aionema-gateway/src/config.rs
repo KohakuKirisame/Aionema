@@ -103,11 +103,40 @@ impl Settings {
         )?;
         Ok(token)
     }
-    pub fn revoke_admin(&self, name: &str) -> Result<bool, HostError> {
-        Ok(self
+    pub fn revoke_admin(
+        &mut self,
+        name: &str,
+        ledger: &mut aionema_runtime::store::Ledger,
+    ) -> Result<bool, HostError> {
+        let tx = self
             .conn
-            .execute("DELETE FROM operators WHERE name=?1 AND owner=0", [name])?
-            > 0)
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM operators WHERE name=?1 AND owner=0)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(false);
+        }
+        let mut query = tx.prepare("SELECT lower(hex(digest)) FROM sessions WHERE name=?1")?;
+        let logins = query
+            .query_map([name], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(query);
+        for login in logins {
+            ledger.disable_editor(
+                &aionema_runtime::store::editor::EditorIdentity {
+                    operator: name.into(),
+                    login,
+                    expected_branch: None,
+                },
+                None,
+            )?;
+        }
+        ledger.revoke_research_operator(name)?;
+        tx.execute("DELETE FROM operators WHERE name=?1", [name])?;
+        tx.commit()?;
+        Ok(true)
     }
     pub fn login(&mut self, token: &str) -> Result<(String, Operator), HostError> {
         let tx = self.conn.transaction()?;

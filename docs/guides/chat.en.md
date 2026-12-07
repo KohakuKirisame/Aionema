@@ -23,6 +23,8 @@ cargo run --locked -p aionema-gateway --bin aionema -- admin revoke reviewer
 
 The first command prints a new administrator token. Revocation also invalidates that administrator's browser sessions. By default the local data directory is `aionema-data`. Set `AIONEMA_DATA` to choose another directory, or `AIONEMA_LISTEN` to change the loopback listening address. On first startup, a deployer can set their own `AIONEMA_ADMIN_TOKEN` of at least 24 characters. Restarting with the same data reopens the existing life. For group members, connect a trusted messaging adapter to the separate chat ingress. [Adapter contract](adapter.en.md)
 
+Administrators can open an isolated editing branch from the catalog. [Research editing and mainline repairs](research.en.md)
+
 ## Replay the synthetic conversation
 
 You need Git, Rust 1.85 or newer with Cargo, and a C compiler to build the bundled SQLite library. The first build downloads the locked dependencies.

@@ -6,7 +6,7 @@ use aionema_life::Scope;
 use aionema_life::character::TraitKey;
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
-    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 3 {
+    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 4 {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -32,7 +32,10 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
     if version <= 2 {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS chat_media(scope TEXT NOT NULL,digest TEXT NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL,
             PRIMARY KEY(scope,digest)); PRAGMA user_version=3;")?;
-    } else if version != 3 {
+    }
+    if version <= 3 {
+        super::editor::migrate(&tx)?;
+    } else if version != 4 {
         return Err(StoreError::Format);
     }
     tx.commit()?;
@@ -53,6 +56,7 @@ pub(super) fn invalidate(tx: &Transaction<'_>, evidence: &str) -> Result<()> {
 pub enum Object {
     Memory(String),
     Disposition(TraitKey),
+    Catalog(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -65,15 +69,17 @@ pub struct ResearchSpec {
     pub expires_at: i64,
 }
 
-pub struct ResearchSession(String);
-pub struct Branch(String);
+#[derive(Clone)]
+pub struct ResearchSession(pub(super) String);
+#[derive(Clone)]
+pub struct Branch(pub(super) String);
 impl Branch {
     pub fn id(&self) -> &str {
         &self.0
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssemblyEntry {
     pub object: Object,
     pub revision: u64,
@@ -142,7 +148,7 @@ fn fail(msg: &'static str) -> StoreError {
     StoreError::Research(msg)
 }
 
-fn load_checkpoint(tx: &Transaction<'_>, revision: i64) -> Result<Snapshot> {
+pub(super) fn load_checkpoint(tx: &Transaction<'_>, revision: i64) -> Result<Snapshot> {
     let encoded: Option<String> = tx
         .query_row(
             "SELECT snapshot FROM checkpoints WHERE revision=?1",
@@ -158,6 +164,7 @@ fn assemble(
     spec: &ResearchSpec,
     mask: &[Object],
     invitation: &str,
+    overlays: &std::collections::BTreeMap<String, crate::Learned>,
 ) -> Result<(StudyInput, Vec<AssemblyEntry>)> {
     let mut input = StudyInput {
         scope: spec.scope.clone(),
@@ -169,6 +176,19 @@ fn assemble(
     for object in &spec.objects {
         let included = !mask.contains(object);
         let (revision, evidence) = match object {
+            Object::Catalog(id) => {
+                let item = overlays
+                    .get(id)
+                    .cloned()
+                    .or_else(|| frozen.item_history(&spec.scope, id).pop())
+                    .ok_or_else(|| fail("catalog object is unavailable"))?;
+                if included {
+                    input
+                        .memories
+                        .push(format!("{} · {}", item.label, item.detail));
+                }
+                (item.version, item.evidence)
+            }
             Object::Memory(key) => {
                 let fact = frozen
                     .memory()
@@ -227,7 +247,7 @@ fn session_spec(tx: &Transaction<'_>, id: &str, state: &Snapshot, at: i64) -> Re
     Ok(spec)
 }
 
-fn branch_spec(
+pub(super) fn branch_spec(
     tx: &Transaction<'_>,
     branch: &Branch,
     state: &Snapshot,
@@ -270,13 +290,29 @@ impl Ledger {
             }
             let frozen = load_checkpoint(tx, spec.checkpoint)?;
             frozen.active()?;
-            let (_, entries) = assemble(&frozen, &spec, &[], "")?;
+            let (_, entries) = assemble(&frozen, &spec, &[], "", &Default::default())?;
+            for object in &spec.objects {
+                if let Object::Catalog(id) = object {
+                    if frozen.item_history(&spec.scope, id).last()
+                        != state.item_history(&spec.scope, id).last()
+                    {
+                        return Err(fail("checkpoint catalog version has been superseded"));
+                    }
+                }
+            }
             let basis: Vec<_> = entries.iter().flat_map(|e| &e.evidence).collect();
             for id in &basis {
                 let current = state.event(id).is_some_and(|e| {
                     e.scope == spec.scope
-                        && matches!(&e.kind,crate::EventKind::Statement{key,..}
-                    if state.memory().current(&e.scope,key).is_some_and(|f| f.event==e.id))
+                        && match &e.kind {
+                            crate::EventKind::Statement { key, .. } => state
+                                .memory()
+                                .current(&e.scope, key)
+                                .is_some_and(|f| f.event == e.id),
+                            crate::EventKind::Message { .. } => !state.subject.withdrawn(id),
+                            crate::EventKind::ResearchRevision { .. } => true,
+                            _ => false,
+                        }
                 });
                 if !current {
                     return Err(fail("checkpoint evidence has been superseded"));
@@ -339,7 +375,16 @@ impl Ledger {
         self.change(clock, "research_preview", |tx, state, at| {
             let (spec, mask) = branch_spec(tx, branch, state, at)?;
             let frozen = load_checkpoint(tx, spec.checkpoint)?;
-            Ok((assemble(&frozen, &spec, &mask, invitation)?, false))
+            Ok((
+                assemble(
+                    &frozen,
+                    &spec,
+                    &mask,
+                    invitation,
+                    &super::editor::overlays(tx, branch)?,
+                )?,
+                false,
+            ))
         })
     }
 
@@ -377,7 +422,13 @@ impl Ledger {
                     return Ok((Prepared::Existing(serde_json::from_str(&saved)?), false));
                 }
                 let frozen = load_checkpoint(tx, spec.checkpoint)?;
-                let (input, trace) = assemble(&frozen, &spec, &mask, invitation)?;
+                let (input, trace) = assemble(
+                    &frozen,
+                    &spec,
+                    &mask,
+                    invitation,
+                    &super::editor::overlays(tx, branch)?,
+                )?;
                 tx.execute(
                     "INSERT INTO research_trials (branch,sample,invitation) VALUES (?1,?2,?3)",
                     params![branch.0, sample, invitation],
@@ -391,7 +442,18 @@ impl Ledger {
         let bytes = serde_json::to_vec(&input)?.len();
         let (choice, model_call) = model.choose(&input).map_err(Error::Model)?;
         self.change(clock, "research_result", |tx, state, at| {
-            let (spec, _) = branch_spec(tx, branch, state, at)?;
+            let (spec, mask) = branch_spec(tx, branch, state, at)?;
+            let frozen = load_checkpoint(tx, spec.checkpoint)?;
+            let (_, current) = assemble(
+                &frozen,
+                &spec,
+                &mask,
+                invitation,
+                &super::editor::overlays(tx, branch)?,
+            )?;
+            if current != assembly {
+                return Err(StoreError::Stale);
+            }
             let message = match &choice {
                 StudyChoice::Accept(text) | StudyChoice::Alternative(text) => Some(text),
                 _ => None,
@@ -446,7 +508,7 @@ mod tests {
         let mut ledger = Ledger::create(&path, profile, &Timestamp(0), Gate::Relevant).unwrap();
         let checkpoint = ledger.checkpoint().unwrap();
         // Recreate the schema and JSON shape written by the released P0b store.
-        ledger.connection.execute_batch("DROP TABLE chat_media; DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
+        ledger.connection.execute_batch("DROP TABLE revoked_editor_logins; DROP TABLE scope_repairs; DROP TABLE catalog_bindings; DROP TABLE research_edits; DROP TABLE research_media; DROP TABLE chat_media; DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
           UPDATE life SET snapshot=json_remove(snapshot,'$.subject.character');
           UPDATE checkpoints SET snapshot=json_remove(snapshot,'$.subject.character'); PRAGMA user_version=1;").unwrap();
         drop(ledger);
@@ -460,6 +522,6 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 3);
+        assert_eq!(v, 4);
     }
 }

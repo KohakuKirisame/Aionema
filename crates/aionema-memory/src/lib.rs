@@ -11,6 +11,7 @@ pub enum SourceKind {
     Observation,
     SelfReport,
     ThirdPartyClaim,
+    ResearchEdit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

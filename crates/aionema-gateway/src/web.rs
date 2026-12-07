@@ -1,7 +1,9 @@
 //! Loopback-first HTTP console and a separate, authenticated message adapter contract.
 
 use super::*;
+mod research;
 use aionema_runtime::store::chat::{ChatInput, MAX_MEDIA};
+use aionema_runtime::store::editor::EditorIdentity;
 use aionema_runtime::store::{DeliveryStatus, ReceiptLookup};
 use axum::{
     Extension, Json, Router,
@@ -132,7 +134,24 @@ async fn admin(
     let token = cookie(req.headers())
         .ok_or(HostError::Unauthorized)?
         .to_owned();
+    let path = req.uri().path();
+    let bound = path.contains("/research/") && !path.ends_with("/research/start");
+    let requested = req
+        .headers()
+        .get("x-aionema-branch")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    if bound && req.method() != Method::GET && requested.is_none() {
+        return Err(StoreError::Research("an active research branch is required").into());
+    }
+    let expected_branch = if bound { requested } else { None };
+    let login_id = format!("{:x}", Sha256::digest(token.as_bytes()));
     let op = blocking(move || app.settings()?.session(&token)).await?;
+    req.extensions_mut().insert(EditorIdentity {
+        operator: op.name.clone(),
+        login: login_id,
+        expected_branch,
+    });
     req.extensions_mut().insert(op);
     Ok(next.run(req).await)
 }
@@ -172,9 +191,17 @@ async fn login(
     };
     Ok(([(header::SET_COOKIE,format!("aionema_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{secure}"))],Json(op)).into_response())
 }
-async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response, HostError> {
+async fn logout(
+    State(app): State<App>,
+    Extension(who): Extension<EditorIdentity>,
+    h: HeaderMap,
+) -> Result<Response, HostError> {
     let session = cookie(&h).ok_or(HostError::Unauthorized)?.to_owned();
-    blocking(move || app.settings()?.logout(&session)).await?;
+    blocking(move || {
+        app.ledger()?.disable_editor(&who, None)?;
+        app.settings()?.logout(&session)
+    })
+    .await?;
     Ok((
         [(
             header::SET_COOKIE,
@@ -378,6 +405,7 @@ fn respond(
 async fn send(
     State(app): State<App>,
     Extension(op): Extension<config::Operator>,
+    Extension(who): Extension<EditorIdentity>,
     Route(room): Route<String>,
     Json(x): Json<SendMessage>,
 ) -> Result<Json<Value>, HostError> {
@@ -385,6 +413,9 @@ async fn send(
     blocking(move || {
         let mut ledger = app.ledger()?;
         let scope = resolve(&ledger, &room)?;
+        if ledger.editor_status(&who, &scope, &WallClock)?.is_some() {
+            return Err(HostError::Bad("关闭研究会话后才能向日常主线发送消息"));
+        }
         if scope.platform != "console" {
             return Err(HostError::Forbidden);
         }
@@ -578,6 +609,7 @@ pub fn router(app: App) -> Router {
         .route("/api/rooms/{room}/media/{digest}", get(media))
         .route("/api/profiles", post(save_profile))
         .route("/api/profiles/active", post(select_profile))
+        .merge(research::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), admin));
     Router::new()
         .route(

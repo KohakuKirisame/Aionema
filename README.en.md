@@ -16,6 +16,10 @@ Teach Aster a group expression or share a sticker, then ask about it later. The 
 
 ![Aionema operator console](assets/screens/console.png)
 
+## Try a different history
+
+Open research mode on one conversation. Edit an expression, a slang meaning, a sticker, a profile or a memory on its checkpoint branch. Preview exactly what the model would receive. To repair the everyday history, review both versions and confirm the change against the same LifeId.
+
 ## A promise under the stars
 
 > “Who has the chart?”<br>

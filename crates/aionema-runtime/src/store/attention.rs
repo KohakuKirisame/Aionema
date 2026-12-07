@@ -203,7 +203,7 @@ impl Attention {
                 }
                 return Ok(true);
             }
-            EventKind::Statement { .. } => return Ok(true),
+            EventKind::Statement { .. } | EventKind::ResearchRevision { .. } => return Ok(true),
             EventKind::Question {
                 addressed,
                 key,
@@ -574,9 +574,11 @@ impl Ledger {
             return Ok(());
         };
         let ctx = Attention::context(&base.subject, topic, at);
+        super::editor::writable(&self.connection, &ctx.question.scope, at)?;
         let quote = model.token_quote(&ctx).map_err(Error::Model)?;
         let nonce = Uuid::new_v4().simple().to_string();
-        let reservation = self.change(clock, "reserve_model", |_, state, at| {
+        let reservation = self.change(clock, "reserve_model", |tx, state, at| {
+            super::editor::writable(tx, &ctx.question.scope, at)?;
             state.active()?;
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
             let current = a.runnable(id, at).ok_or(StoreError::Stale)?;
@@ -643,7 +645,8 @@ impl Ledger {
             else {
                 return Ok(((), true));
             };
-            if state.lifecycle != Lifecycle::Active
+            if super::editor::locked(tx, &ctx.question.scope, at)?
+                || state.lifecycle != Lifecycle::Active
                 || at >= a.topics[i].deadline
                 || Attention::context(&state.subject, &a.topics[i], at) != ctx
             {

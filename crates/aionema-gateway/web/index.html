@@ -97,6 +97,13 @@
           </div>
         </header>
         <p id="status" class="feedback global" role="status" hidden></p>
+        <div id="research-bar" class="research-bar" hidden>
+          <div><strong>研究模式</strong><span id="experiment-name"></span></div>
+          <div>
+            <button id="probe-open">预览分支</button
+            ><button id="research-close">退出研究</button>
+          </div>
+        </div>
         <section id="chat" class="screen" aria-labelledby="room-title">
           <div class="section-head">
             <div>
@@ -164,6 +171,7 @@
               <span class="sub" id="library-room"></span>
               <h1 id="library-title">学习目录</h1>
             </div>
+            <button id="research-start" type="button">开启研究模式</button>
           </div>
           <div class="filters">
             <label for="kind" class="sr">资料类型</label
@@ -201,6 +209,55 @@
         </section>
       </main>
     </div>
+    <dialog id="research-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="取消开启">×</button>
+      </form>
+      <h2>开启研究模式</h2>
+      <p class="hint">
+        从当前会话建立检查点。修改先保存在实验分支，日常会话保留原版本。
+      </p>
+      <form class="fields" id="research-form">
+        <label
+          >实验名称<input
+            name="experiment"
+            required
+            maxlength="120"
+            placeholder="为本次修订命名" /></label
+        ><button class="primary" type="submit">建立研究分支</button>
+        <p class="feedback" role="status"></p>
+      </form>
+    </dialog>
+    <dialog id="probe-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭分支预览">×</button>
+      </form>
+      <h2>预览分支输入</h2>
+      <form id="probe-form" class="fields">
+        <label
+          >邀请或问题<textarea name="text" required rows="3"></textarea>
+        </label>
+        <div class="rowhead">
+          <button type="submit">查看模型输入</button
+          ><button id="probe-run" type="button">调用模型一次</button>
+        </div>
+        <p class="small">
+          模型调用使用当前会话的服务与计费，出站结果只写模拟回执。
+        </p>
+        <p class="feedback" role="status"></p>
+      </form>
+      <pre id="probe-output" class="output"></pre>
+    </dialog>
+    <dialog id="repair-dialog">
+      <h2>确认主线修订</h2>
+      <p class="hint">本会话的相关写入已暂缓，预览最长有效 60 秒。</p>
+      <div id="repair-diff"></div>
+      <div class="rowhead">
+        <button id="repair-cancel">取消并恢复写入</button
+        ><button class="primary" id="repair-commit">提交到主线</button>
+      </div>
+      <p id="repair-error" class="feedback" role="status"></p>
+    </dialog>
     <dialog id="detail-dialog">
       <form method="dialog" class="dialog-close">
         <button aria-label="关闭详情">×</button>

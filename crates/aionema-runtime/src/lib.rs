@@ -170,6 +170,7 @@ impl Subject {
             };
         }
         let empty_ref = match &event.kind {
+            EventKind::ResearchRevision { .. } => return Err(Error::InvalidEvent),
             EventKind::Statement { key, .. } => key.trim().is_empty(),
             EventKind::Question { key, .. } => key.as_ref().is_some_and(|s| s.trim().is_empty()),
             EventKind::Answer { question }

@@ -27,6 +27,10 @@ Chat with Aster, teach it a group expression, or share a sticker. Open an entry 
 
 ![恒宇聊天管理台 · Aionema operator console](assets/screens/console.png)
 
+**研究模式 · Research mode.** 同一条黑话可以在实验分支里有另一种释义。管理员能修改表达、黑话、表情包、人物画像和记忆，查看模型接下来会读到什么。要修订日常主线，管理台会同时显示原版本与拟提交的内容。
+
+Change a phrase, a sticker or a memory on a checkpoint branch and inspect the next model input. A separate mainline repair shows the original and revised versions side by side before confirmation.
+
 ## 星空下的约定 · A promise under the stars
 
 > “Who has the chart?”<br>

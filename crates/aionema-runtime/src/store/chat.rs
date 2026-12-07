@@ -18,7 +18,7 @@ pub struct ChatInput {
     pub attachment: Option<Vec<u8>>,
 }
 
-fn inspect(bytes: &[u8]) -> Result<MediaRef> {
+pub(super) fn inspect(bytes: &[u8]) -> Result<MediaRef> {
     use image::{ImageFormat, ImageReader, Limits};
     if bytes.is_empty() || bytes.len() > MAX_MEDIA {
         return Err(Error::InvalidEvent.into());
@@ -116,6 +116,7 @@ fn native_fact(f: &aionema_memory::Fact) -> Learned {
         id: format!("fact:{}", f.key),
         kind: LearnedKind::Memory,
         basis: match f.source {
+            crate::SourceKind::ResearchEdit => aionema_memory::learning::Basis::ResearchEdit,
             crate::SourceKind::SelfReport => aionema_memory::learning::Basis::SelfReport,
             crate::SourceKind::Observation => aionema_memory::learning::Basis::Observation,
             crate::SourceKind::ThirdPartyClaim => aionema_memory::learning::Basis::ThirdPartyClaim,

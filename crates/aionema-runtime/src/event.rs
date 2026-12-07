@@ -23,6 +23,11 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EventKind {
+    ResearchRevision {
+        item: String,
+        experiment: String,
+        previous_version: u64,
+    },
     Message {
         display: String,
         addressed: bool,

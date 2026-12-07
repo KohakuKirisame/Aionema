@@ -16,6 +16,7 @@ const store = {
   view: "chat",
   busy: false,
   request: 0,
+  research: null,
 };
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -56,6 +57,13 @@ async function api(path, method = "GET", body) {
     credentials: "same-origin",
     headers: { "X-Aionema-Request": "console" },
   };
+  if (
+    store.research &&
+    path.includes("/research/") &&
+    !path.endsWith("/research/start")
+  ) {
+    opts.headers["X-Aionema-Branch"] = store.research.branch;
+  }
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -137,17 +145,17 @@ function navigate(view) {
   }[view];
   if (view === "models") renderModels();
 }
-function mediaUrl(m) {
+function mediaUrl(m, branch = false) {
   return (
     "/api/rooms/" +
     encodeURIComponent(store.room) +
-    "/media/" +
+    (branch ? "/research/media/" : "/media/") +
     encodeURIComponent(m.digest)
   );
 }
-function media(m, alt) {
+function media(m, alt, branch = false) {
   const img = el("img", undefined, "media");
-  img.src = mediaUrl(m);
+  img.src = mediaUrl(m, branch);
   img.alt = alt || "会话图片";
   img.loading = "lazy";
   return img;
@@ -157,11 +165,20 @@ async function reload() {
   if (!room) return;
   const generation = ++store.request;
   const base = "/api/rooms/" + encodeURIComponent(room.id);
-  const [dialogue, catalog] = await Promise.all([
+  const [dialogue, mode] = await Promise.all([
     api(base + "/messages"),
-    api(base + "/catalog"),
+    api(base + "/research"),
   ]);
+  const catalog = await api(
+    base + (mode.session ? "/research/catalog" : "/catalog"),
+  );
   if (generation !== store.request) return;
+  store.research = mode.session;
+  $("research-bar").hidden = !mode.session;
+  $("research-start").hidden = !!mode.session;
+  $("experiment-name").textContent = mode.session
+    ? mode.session.experiment + " · 检查点 " + mode.session.checkpoint
+    : "";
   store.messages = dialogue.messages;
   store.items = catalog.items;
   $("room-title").textContent = room.scope.conversation;
@@ -170,7 +187,10 @@ async function reload() {
     room.scope.platform +
     " / " +
     (room.scope.audience === "group" ? "群聊" : "私聊");
-  $("composer").hidden = room.scope.platform !== "console";
+  $("composer").hidden = !!store.research || room.scope.platform !== "console";
+  $("readonly-room").textContent = store.research
+    ? "当前为研究分支，使用分支预览进行模拟。"
+    : "平台会话由聊天适配器接收和投递。";
   $("readonly-room").hidden = !$("composer").hidden;
   $("model-shortcut").textContent =
     (store.profiles.by_room?.[store.room] ?? null) || "本地规则模式";
@@ -286,7 +306,7 @@ async function inspect(id) {
     const data = await api(
       "/api/rooms/" +
         encodeURIComponent(store.room) +
-        "/catalog/" +
+        (store.research ? "/research/catalog/" : "/catalog/") +
         encodeURIComponent(id),
     );
     const i = data.current,
@@ -296,7 +316,7 @@ async function inspect(id) {
       el("h2", i.label),
       el("p", i.detail, "detail-text"),
     );
-    if (i.media) body.append(media(i.media, i.label));
+    if (i.media) body.append(media(i.media, i.label, !!store.research));
     body.append(
       el(
         "p",
@@ -327,8 +347,9 @@ async function inspect(id) {
       for (const v of [...data.versions].reverse())
         body.append(el("p", "v" + v.version + " · " + v.detail, "detail-text"));
     }
+    if (store.research) addEditForm(body, i, data.edits || []);
     replace("detail-body", body);
-    $("detail-dialog").showModal();
+    if (!$("detail-dialog").open) $("detail-dialog").showModal();
   } catch (e) {
     status(e.message);
   }
@@ -554,3 +575,208 @@ modal("model-form", "model-dialog", async (f) => {
 initialize().catch((e) => {
   if (!e.message.includes("访问令牌")) $("login-error").textContent = e.message;
 });
+
+function researchPath(suffix) {
+  return "/api/rooms/" + encodeURIComponent(store.room) + "/research" + suffix;
+}
+$("research-start").onclick = () => $("research-dialog").showModal();
+modal("research-form", "research-dialog", async (f) => {
+  await api(researchPath("/start"), "POST", { experiment: f.experiment });
+  await reload();
+  navigate("library");
+});
+$("research-close").onclick = async () => {
+  try {
+    await api(researchPath("/close"), "POST");
+    await reload();
+    status("");
+  } catch (e) {
+    status(e.message);
+  }
+};
+$("probe-open").onclick = () => {
+  $("probe-output").textContent = "";
+  $("probe-run").disabled = !store.profiles.by_room?.[store.room];
+  $("probe-dialog").showModal();
+};
+async function probe(live) {
+  const form = $("probe-form"),
+    text = form.elements.text.value.trim();
+  if (!text) {
+    form.reportValidity();
+    return;
+  }
+  const feedback = form.querySelector(".feedback");
+  feedback.textContent = "";
+  for (const b of form.querySelectorAll("button")) b.disabled = true;
+  try {
+    const result = await api(
+      researchPath(live ? "/trial" : "/context"),
+      "POST",
+      live ? { text, id: crypto.randomUUID() } : { text },
+    );
+    $("probe-output").textContent = JSON.stringify(
+      live
+        ? {
+            choice: result.choice,
+            usage: result.model.usage,
+            receipt: result.simulated_receipt,
+          }
+        : result.input,
+      null,
+      2,
+    );
+  } catch (e) {
+    feedback.textContent = e.message;
+  } finally {
+    for (const b of form.querySelectorAll("button")) b.disabled = false;
+    $("probe-run").disabled = !store.profiles.by_room?.[store.room];
+  }
+}
+$("probe-form").onsubmit = (e) => {
+  e.preventDefault();
+  probe(false);
+};
+$("probe-run").onclick = () => probe(true);
+function inputField(form, name, label, value, textarea = false) {
+  const wrap = el("label", label),
+    node = el(textarea ? "textarea" : "input");
+  node.name = name;
+  node.value = value ?? "";
+  node.required = true;
+  if (textarea) node.rows = 3;
+  wrap.append(node);
+  form.append(wrap);
+  return node;
+}
+function addEditForm(body, item, edits) {
+  body.append(el("h3", "编辑实验分支", "detail-title"));
+  const form = el("form", undefined, "fields");
+  const label = inputField(form, "label", "名称", item.label);
+  label.maxLength = 128;
+  if (item.id.startsWith("fact:")) label.readOnly = true;
+  const detail = inputField(form, "detail", "内容", item.detail, true);
+  detail.maxLength = 512;
+  const why = inputField(form, "reason", "修订原因", "");
+  why.maxLength = 512;
+  let image = null;
+  if (item.kind === "sticker") {
+    const l = el("label", "替换图片（可选）");
+    image = el("input");
+    image.type = "file";
+    image.accept = "image/png,image/jpeg,image/gif,image/webp";
+    l.append(image);
+    form.append(l);
+  }
+  const save = el("button", "保存到分支", "primary");
+  save.type = "submit";
+  form.append(save);
+  const feedback = el("p", "", "feedback");
+  feedback.setAttribute("role", "status");
+  form.append(feedback);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true;
+    feedback.textContent = "";
+    try {
+      const file = image?.files[0];
+      if (file && file.size > 2 * 1024 * 1024)
+        throw Error("图片上限为 2 MiB。");
+      await api(
+        researchPath("/catalog/" + encodeURIComponent(item.id)),
+        "PATCH",
+        {
+          expected_version: item.version,
+          label: label.value,
+          detail: detail.value,
+          reason: why.value,
+          image: file ? await attachmentData(file) : null,
+        },
+      );
+      await reload();
+      await inspect(item.id);
+    } catch (err) {
+      feedback.textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+  body.append(form);
+  if (edits.length) {
+    body.append(el("h3", "分支修订", "detail-title"));
+    for (const edit of [...edits].reverse())
+      body.append(
+        el(
+          "div",
+          "v" + edit.item.version + " · " + edit.operator + " · " + edit.reason,
+          "evidence",
+        ),
+      );
+    body.append(button("预览主线修订", () => prepareRepair(item.id)));
+  }
+}
+let repair = null;
+async function prepareRepair(id) {
+  try {
+    const p = await api(
+      researchPath("/repair/" + encodeURIComponent(id) + "/preview"),
+      "POST",
+    );
+    repair = { id, ...p };
+    const nodes = [
+      el("p", "主线版本 " + p.main_revision + " · " + p.life_id, "small"),
+    ];
+    for (const [tag, item] of [
+      ["当前主线", p.before],
+      ["实验分支", p.after],
+    ]) {
+      nodes.push(
+        el("h3", tag, "detail-title"),
+        el("strong", item.label),
+        el("p", item.detail, "detail-text"),
+      );
+      if (item.media)
+        nodes.push(media(item.media, item.label, tag === "实验分支"));
+    }
+    replace("repair-diff", ...nodes);
+    $("repair-error").textContent = "";
+    $("repair-dialog").showModal();
+  } catch (e) {
+    status(e.message);
+  }
+}
+$("repair-cancel").onclick = () => $("repair-dialog").close();
+$("repair-dialog").addEventListener("close", async () => {
+  if (repair) {
+    const ticket = repair;
+    repair = null;
+    try {
+      await api(researchPath("/repair/cancel"), "POST", {
+        token: ticket.token,
+      });
+    } catch (e) {
+      status(e.message);
+    }
+  }
+});
+$("repair-commit").onclick = async () => {
+  if (!repair) return;
+  const b = $("repair-commit");
+  b.disabled = true;
+  try {
+    await api(
+      researchPath("/repair/" + encodeURIComponent(repair.id) + "/apply"),
+      "POST",
+      { token: repair.token, life_id: repair.life_id },
+    );
+    repair = null;
+    $("repair-dialog").close();
+    $("detail-dialog").close();
+    await reload();
+    status("已写入主线，原版本可在修订历史中查看。");
+  } catch (e) {
+    $("repair-error").textContent = e.message;
+  } finally {
+    b.disabled = false;
+  }
+};

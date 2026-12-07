@@ -4,6 +4,7 @@ pub mod activity;
 pub mod attention;
 pub mod chat;
 mod delivery;
+pub mod editor;
 pub mod study;
 
 use super::{Birth, BirthProfile, Clock, Error, Event, Gate, Memory, Model, Subject, Trace};
@@ -189,7 +190,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=3).contains(&version) {
+        if application != APPLICATION || !(1..=4).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -246,7 +247,13 @@ impl Ledger {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let snapshot = Self::read(&tx)?;
+        let snapshot = Self::checkpoint_tx(&tx)?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    fn checkpoint_tx(tx: &Transaction<'_>) -> Result<Snapshot> {
+        let snapshot = Self::read(tx)?;
         if let Some(policy) = &snapshot.attention {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE revision=?1)",
@@ -259,7 +266,7 @@ impl Ledger {
                     [],
                     attention::unsigned_count,
                 )?;
-                if attention::checkpoint_bytes(&tx)?.saturating_add(bytes)
+                if attention::checkpoint_bytes(tx)?.saturating_add(bytes)
                     > policy.checkpoint_limit()
                 {
                     return Err(StoreError::Budget("checkpoint storage quota"));
@@ -270,7 +277,6 @@ impl Ledger {
             "INSERT OR IGNORE INTO checkpoints SELECT ?1,snapshot FROM life",
             [snapshot.revision],
         )?;
-        tx.commit()?;
         Ok(snapshot)
     }
 
@@ -399,6 +405,7 @@ impl Ledger {
         at: i64,
     ) -> Result<bool> {
         state.active()?;
+        editor::writable(tx, &event.scope, at)?;
         if let super::EventKind::Message {
             media: Some(media), ..
         } = &event.kind
@@ -425,7 +432,8 @@ impl Ledger {
     }
 
     pub fn appraise(&mut self, proposal: Appraisal, clock: &impl Clock) -> Result<()> {
-        self.change(clock, "appraisal", |_, state, at| {
+        self.change(clock, "appraisal", |tx, state, at| {
+            editor::writable(tx, &proposal.scope, at)?;
             state.active()?;
             state.subject.appraise(proposal, at)?;
             Ok(((), true))
@@ -443,8 +451,11 @@ impl Ledger {
         if !base.subject.pending.contains(id) {
             return Ok(());
         }
+        let scope = base.event(id).ok_or(Error::InvalidEvent)?.scope.clone();
+        editor::writable(&self.connection, &scope, clock.now())?;
         base.subject.decide(id, clock, model)?;
         self.change(clock, "decision", |tx, state, at| {
+            editor::writable(tx, &scope, at)?;
             state.active()?;
             if state.revision != base.revision {
                 return Err(StoreError::Stale);

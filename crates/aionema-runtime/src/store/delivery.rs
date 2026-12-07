@@ -126,6 +126,7 @@ impl Ledger {
             let Some(queued) = state.subject.outbox.remove(id) else {
                 return Ok((None, false));
             };
+            super::editor::writable(tx, &queued.action.scope, at)?;
             if let Some(a) = &mut state.attention {
                 a.claimed_for_delivery(id);
             }
@@ -160,6 +161,13 @@ impl Ledger {
                     return Ok((Some(DeliveryStatus::Suppressed), true));
                 }
                 Err(error) => return Err(error),
+            }
+            if super::editor::locked(tx, &queued.action.scope, at)? {
+                state
+                    .subject
+                    .log(at, id, Stage::SendDenied, queued.evidence);
+                Self::record_delivery(tx, id, &DeliveryStatus::Suppressed)?;
+                return Ok((Some(DeliveryStatus::Suppressed), true));
             }
             let status = if let Some((stage, evidence)) = state.subject.block_delivery(&queued, at)
             {

@@ -77,6 +77,28 @@ impl Library {
         self.versions
             .retain(|v| v.scope != *scope || !v.evidence.iter().any(|e| e == id));
     }
+    pub fn repair(
+        &mut self,
+        mut item: Learned,
+        expected: u64,
+        evidence: &str,
+        at: i64,
+    ) -> Result<(), &'static str> {
+        let old = self
+            .get(&item.scope, &item.id)
+            .ok_or("unknown catalog item")?;
+        if old.version != expected || old.kind != item.kind || old.speaker != item.speaker {
+            return Err("catalog item changed");
+        }
+        item.version = old.version + 1;
+        item.at = at;
+        item.basis = Basis::ResearchEdit;
+        item.evidence = old.evidence.clone();
+        item.evidence.push(evidence.into());
+        self.versions.push(item);
+        Ok(())
+    }
+
     pub fn all(&self, scope: &Scope) -> Vec<&Learned> {
         let mut latest = std::collections::BTreeMap::new();
         for v in self.versions.iter().filter(|v| v.scope == *scope) {
