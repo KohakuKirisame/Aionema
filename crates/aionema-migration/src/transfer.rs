@@ -230,9 +230,18 @@ pub fn prepare(source: &Intake, map: &Mapping) -> Result<Prepared> {
         });
     }
     omitted.sort_by(|a, b| a.key.cmp(&b.key));
+    let mut files = vec![source.source.sha256.clone()];
+    if let Some(component) = source.source.manifest["database"]["sha256"].as_str() {
+        if component.len() != 64 || !component.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return Err(bad("invalid source database digest"));
+        }
+        if component != source.source.sha256 {
+            files.push(component.to_owned());
+        }
+    }
     let batch = Batch {
         namespace: map.namespace.clone(),
-        sources: vec![source.source.sha256.clone()],
+        sources: files,
         selection: digest(&(map, &omitted))?,
         items,
         genesis: map.birth_persona.clone(),

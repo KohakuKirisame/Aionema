@@ -4,8 +4,8 @@ services:
       context: .
       args:
         REVISION: ${AIONEMA_BUILD_REVISION:-unversioned}
-        SOURCE_URL: ${AIONEMA_BUILD_SOURCE_URL:-https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.6/aionema-0.1.0-alpha.6-source.tar.gz}
-    image: aionema:0.1.0-alpha.6
+        SOURCE_URL: ${AIONEMA_BUILD_SOURCE_URL:-https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.7/aionema-0.1.0-alpha.7-source.tar.gz}
+    image: aionema:0.1.0-alpha.7
     ports:
       - "127.0.0.1:${AIONEMA_PORT:-8787}:8787"
     environment:

@@ -429,7 +429,7 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 9);
+        assert_eq!(version, SCHEMA_VERSION);
         for (id, term, visible) in [("q1", "Velvetlamp", false), ("q2", "Daylamp", true)] {
             db.observe(msg("b", id, &format!("What does {term} mean?"), None), &at)
                 .unwrap();

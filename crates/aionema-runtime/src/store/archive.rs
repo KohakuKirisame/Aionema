@@ -1,4 +1,10 @@
 //! Offline evidence intake. A reviewed batch can add attributed records; only a staged birth may adopt a persona.
+mod review;
+pub use review::{
+    ArchiveReview, ArchiveReviewDetail, ReviewAction, ReviewChange, ReviewEntry, ReviewStatus,
+};
+pub(super) use review::{migrate_reviews, review_source};
+
 use super::*;
 use crate::{EVENT_VERSION, EventKind, Stage};
 use aionema_life::Scope;
@@ -101,6 +107,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 pub(super) fn forget(tx: &Transaction<'_>, event: &str) -> Result<()> {
+    tx.execute("DELETE FROM archive_reviews WHERE event=?1", [event])?;
     tx.execute("UPDATE archive_objects SET scope='',digest='',status='erased',event=NULL,record=NULL,namespace=NULL,files=NULL WHERE event=?1",[event])?;
     Ok(())
 }
@@ -130,6 +137,7 @@ fn semantic_status(s: Status) -> &'static str {
         Status::Frozen => "frozen",
         Status::Inactive => "inactive",
         Status::Deleted => "deleted",
+        Status::PendingReview => "pending_review",
     }
 }
 fn usable(s: &str) -> bool {
@@ -157,6 +165,7 @@ fn check_batch(s: &Snapshot, b: &Batch) -> Result<()> {
     let mut keys = BTreeSet::new();
     for row in &b.items {
         let v = &row.item;
+        review::validate_message(v)?;
         if s.subject.grant(&row.scope).is_none() {
             return Err(Error::Scope.into());
         }
@@ -241,9 +250,12 @@ fn validate_origin(db: &Connection, s: &Snapshot, b: &Batch, schema: bool) -> Re
 fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
     check_batch(s, b)?;
     let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let review_schema = schema >= 10;
     let schema = schema >= 9;
     validate_origin(db, s, b, schema)?;
     let all: BTreeSet<_> = b.items.iter().map(|r| r.item.key.as_str()).collect();
+    let mut review_only = BTreeSet::new();
+    let mut file_rows = BTreeSet::new();
     let mut available: BTreeMap<&str, (Scope, Option<String>, bool)> = BTreeMap::new();
     let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for e in s.subject.events.values() {
@@ -261,6 +273,11 @@ fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
         let hash = digest(&row)?;
         let sc = serde_json::to_string(&row.scope)?;
         let old = seen(db, schema, &b.namespace, &v.key)?;
+        if v.status == Status::PendingReview
+            || old.as_ref().is_some_and(|o| o.status == "pending_review")
+        {
+            review_only.insert(&v.key);
+        }
         let mut event = Some(format!("archive/{k}/{hash}"));
         let mut action = match old.as_ref() {
             Some(old)
@@ -277,25 +294,49 @@ fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
                     Decision::Erased
                 }
             }
-            _ if v.status == Status::Deleted => Decision::Tombstone,
             Some(old) if old.hash == hash => Decision::Duplicate,
+            Some(old) if old.status == "pending_review" || v.status == Status::PendingReview => {
+                Decision::Conflict
+            }
+            _ if v.status == Status::Deleted => Decision::Tombstone,
             Some(old) if usable(&old.status) && !v.status.available() => Decision::Retire,
             Some(_) => Decision::Conflict,
             None if v.projection.is_some() && v.status.available() => Decision::Add,
             None => Decision::Archive,
         };
+        let identities = review::source_fingerprints(b, v)?;
+        for fingerprint in &identities {
+            if review_schema {
+                if let Some((owner, status)) = review::file_owner(db, fingerprint)? {
+                    if status == "erased" {
+                        action = Decision::Erased;
+                        break;
+                    }
+                    if owner != k {
+                        action = Decision::Conflict;
+                    }
+                }
+            }
+            if file_rows.contains(fingerprint) {
+                action = Decision::Conflict;
+            }
+        }
         if action == Decision::Duplicate {
             event = old.as_ref().and_then(|v| v.event.clone());
         }
         if action.adds() || action == Decision::Duplicate && event.is_some() {
             for parent in &v.parents {
                 let valid = if let Some((origin, e, live)) = available.get(parent.as_str()) {
-                    origin == &row.scope && e.is_some() && (*live || !v.status.available())
+                    !review_only.contains(parent)
+                        && origin == &row.scope
+                        && e.is_some()
+                        && (*live || !v.status.available())
                 } else if all.contains(parent.as_str()) {
                     false
                 } else {
                     seen(db, schema, &b.namespace, parent)?.is_some_and(|p| {
                         p.scope == sc
+                            && p.status != "pending_review"
                             && p.event.as_ref().is_some_and(|e| !retired.contains(e))
                             && (usable(&p.status) || !v.status.available())
                     })
@@ -305,6 +346,9 @@ fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
                     break;
                 }
             }
+        }
+        if action.adds() || action == Decision::Duplicate {
+            file_rows.extend(identities);
         }
         if matches!(action, Decision::Retire | Decision::Tombstone) {
             if let Some(old_event) = old.and_then(|r| r.event) {
@@ -388,7 +432,7 @@ impl Ledger {
             return Ok(None);
         }
         let stored:Option<(String,String,String)>=self.connection.query_row(
-            "SELECT namespace,files,record FROM archive_objects WHERE scope=?1 AND event=?2 AND record IS NOT NULL",
+            "SELECT namespace,files,record FROM archive_objects WHERE scope=?1 AND event=?2 AND record IS NOT NULL AND status<>'pending_review'",
             params![serde_json::to_string(scope)?,event],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
         stored
             .map(|(namespace, files, json)| {
@@ -457,7 +501,10 @@ impl Ledger {
             }
             let mut checked = BTreeSet::new();
             for (row, result) in batch.items.iter().zip(&plan.results) {
-                if !result.decision.adds() && result.decision != Decision::Tombstone {
+                let writes_item = result.decision.adds() || result.decision == Decision::Tombstone;
+                let duplicate_message = result.decision == Decision::Duplicate
+                    && row.item.category == "legacy-message" && row.item.status != Status::Deleted;
+                if !writes_item && !duplicate_message {
                     continue;
                 }
                 if checked.insert(serde_json::to_string(&row.scope)?) {
@@ -466,8 +513,22 @@ impl Ledger {
                         editor::importable(tx, state, who, &row.scope, at)?;
                     }
                 }
-                apply_item(tx, state, batch, images, row, result, at)?;
-                changed = true;
+                if writes_item {
+                    apply_item(tx, state, batch, images, row, result, at)?;
+                    changed = true;
+                }
+                // A later backup can contain the very same row. Its file fingerprint must
+                // inherit this source's review and erasure under a future namespace.
+                let identities = review::source_fingerprints(batch, &row.item)?;
+                if !identities.is_empty() {
+                    let owner = key(&batch.namespace, &row.item.key)?;
+                    for fingerprint in identities {
+                        changed |= tx.execute(
+                            "INSERT OR IGNORE INTO archive_message_sources(fingerprint,key_hash) VALUES(?1,?2)",
+                            params![fingerprint,owner],
+                        )? != 0;
+                    }
+                }
             }
             if let Some(k) = batch
                 .genesis
@@ -548,21 +609,25 @@ fn apply_item(
     if state.event(event).is_some() || governance::erased(tx, &row.scope, event)? {
         return Err(StoreError::Stale);
     }
+    persist_source(tx, batch, row, &native_key, &scope, event)?;
+    if item.status == Status::PendingReview {
+        tx.execute("INSERT INTO archive_reviews(event,scope,source_key,namespace,actor,source_time_ms) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![event, scope, item.key, batch.namespace, item.actor, item.source_time_ms])?;
+        return Ok(());
+    }
     let mut parents = vec![];
     for key in &item.parents {
         let parent = seen(tx, true, &batch.namespace, key)?
-            .filter(|p| p.scope == scope && (usable(&p.status) || !item.status.available()))
+            .filter(|p| {
+                p.scope == scope
+                    && p.status != "pending_review"
+                    && (usable(&p.status) || !item.status.available())
+            })
             .and_then(|p| p.event)
             .ok_or(StoreError::Stale)?;
         parents.push(parent);
     }
-    let speaker = match &row.mapped_actor {
-        Some(actor) => actor.clone(),
-        None => format!(
-            "archived/{}",
-            key(&batch.namespace, item.actor.as_deref().unwrap_or(&item.key))?
-        ),
-    };
+    let speaker = archive_speaker(&batch.namespace, &row.item, &row.mapped_actor)?;
     let mut evidence = vec![event.to_owned()];
     evidence.extend(parents.iter().cloned());
     let projection = item.projection.filter(|_| item.status.available());
@@ -619,13 +684,38 @@ fn apply_item(
         };
         state.subject.library.inherit(learned).map_err(bad)?;
     }
+    Ok(())
+}
+
+fn archive_speaker(
+    namespace: &str,
+    item: &Material,
+    mapped_actor: &Option<String>,
+) -> Result<String> {
+    Ok(match mapped_actor {
+        Some(actor) => actor.clone(),
+        None => format!(
+            "archived/{}",
+            key(namespace, item.actor.as_deref().unwrap_or(&item.key))?
+        ),
+    })
+}
+
+fn persist_source(
+    tx: &Transaction<'_>,
+    batch: &Batch,
+    row: &Placed,
+    native_key: &str,
+    scope: &str,
+    event: &str,
+) -> Result<()> {
     tx.execute(
         "INSERT OR REPLACE INTO archive_objects VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             native_key,
             scope,
             digest(row)?,
-            semantic_status(item.status),
+            semantic_status(row.item.status),
             event,
             serde_json::to_string(row)?,
             batch.namespace,
@@ -634,3 +724,6 @@ fn apply_item(
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

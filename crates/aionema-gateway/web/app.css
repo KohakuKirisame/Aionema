@@ -1309,9 +1309,84 @@ dialog::backdrop {
 }
 @media (max-width: 570px) {
   .intake-actions {
-    flex-direction: column-reverse;
+    flex-direction: column;
   }
   .intake-actions button {
     min-height: 44px;
   }
+}
+
+#archive-review-dialog {
+  width: min(660px, calc(100vw - 24px));
+  max-height: 88svh;
+}
+#archive-review-title:focus {
+  outline: none;
+}
+#archive-review-index > label {
+  display: block;
+  font-weight: 600;
+}
+#archive-review-filter {
+  width: 100%;
+  margin: 5px 0 12px;
+}
+.archive-review-row {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  min-height: 48px;
+}
+#archive-review-pages,
+.archive-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.archive-heading {
+  flex-wrap: wrap;
+  margin-block: 14px;
+}
+#archive-review-item {
+  overflow-wrap: anywhere;
+}
+.archive-text {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border-left: 3px solid var(--action);
+  background: var(--paper);
+  white-space: pre-wrap;
+  max-height: 32svh;
+  overflow: auto;
+}
+.archive-origin {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+}
+.archive-origin dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.archive-metadata {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 20svh;
+  overflow: auto;
+  font-size: 12px;
+}
+#archive-review-item summary {
+  min-height: 40px;
+  cursor: pointer;
+  padding-block: 6px;
+}
+.archive-ref {
+  overflow-wrap: anywhere;
 }

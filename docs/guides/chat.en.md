@@ -82,3 +82,5 @@ The local policy extracts short topic–value statements in English and Chinese.
 Use **查找** or Ctrl/Cmd K to find authorized rooms by name, platform or account, or search material from the current room. Use the arrow keys to select a result, Enter to open it and Escape to return. **查看回答依据** below a delivered reply opens same-room evidence still available from its decision. **定位原消息** moves focus to the original message. A shortcut beneath the mobile conversation opens its library.
 
 Filter the library by expressions, jargon, stickers, people or memories. An inherited entry includes its source identity and file fingerprint. [Review an archive](import.en.md)
+
+Messages from a legacy instance that lack receipt evidence appear in the administrator review queue (**学习目录 → 旧档核实**). A verified source becomes eligible for that room's replies. Withdrawing verification removes it from recall.

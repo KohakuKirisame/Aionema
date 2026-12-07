@@ -146,3 +146,5 @@ Use status or stop from a second terminal. Resume reopens the same lives after a
 To compare services on selected, authorized material from an actual room, use its operator console. The room keeps its active binding through the shadow run. An explicit switch and each rollback are recorded in binding history. [Room model comparison](providers.en.md#switch-model)
 
 For an intake study, record the file SHA-256, source namespace, destination LifeId, room mapping and review receipt. Count inherited entries separately from observed messages and distinguish transcripts, semantic summaries and profile claims. [Offline review and import](import.en.md)
+
+For a raw instance import, report established receipt evidence, pending reviews, verified records, revoked attestations and erasures separately. An attestation revision is distinct from a platform timestamp. Rebuild dependent study comparisons after evidence changes.

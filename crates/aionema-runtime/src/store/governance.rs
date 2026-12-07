@@ -148,6 +148,29 @@ pub(super) fn erase_in(
     id: &str,
     at: i64,
 ) -> Result<(Erasure, bool)> {
+    let raw = super::archive::review_source(tx, scope, id)?;
+    erase_native(
+        tx,
+        s,
+        expected,
+        scope,
+        raw.as_deref().unwrap_or(id),
+        at,
+        raw.is_some(),
+    )
+}
+
+/// Review revocation removes a projection's entire dependency tree while retaining
+/// its raw source. Explicit erasure can additionally start at the archive-only root.
+pub(super) fn erase_native(
+    tx: &Transaction<'_>,
+    s: &mut Snapshot,
+    expected: LifeId,
+    scope: &Scope,
+    id: &str,
+    at: i64,
+    archive_root: bool,
+) -> Result<(Erasure, bool)> {
     if s.birth().life_id != expected {
         return Err(Error::Scope.into());
     }
@@ -165,7 +188,7 @@ pub(super) fn erase_in(
         r.already_erased = true;
         return Ok((r, false));
     }
-    if !s.event(id).is_some_and(|e| e.scope == *scope) {
+    if !archive_root && !s.event(id).is_some_and(|e| e.scope == *scope) {
         return Err(StoreError::Research("unknown evidence in this scope"));
     }
     let sessions_before = tx.query_row(
@@ -211,7 +234,11 @@ pub(super) fn erase_in(
                     && !row.evidence.iter().any(|id| tainted.contains(id))))
     });
     for key in &roots {
-        let event_scope = &s.event(key).ok_or(Error::InvalidEvent)?.scope;
+        let event_scope = if archive_root && key == id {
+            scope
+        } else {
+            &s.event(key).ok_or(Error::InvalidEvent)?.scope
+        };
         tx.execute(
             "INSERT OR IGNORE INTO erased_sources VALUES(?1,?2)",
             params![fingerprint(event_scope, key)?, at],

@@ -28,6 +28,7 @@ pub use delivery::{DeliveryStatus, Lease, ReceiptLookup};
 
 const APPLICATION: i32 = 0x41494f4e;
 const FORMAT: u16 = 1;
+const SCHEMA_VERSION: i64 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -196,7 +197,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=9).contains(&version) {
+        if application != APPLICATION || !(1..=SCHEMA_VERSION).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -209,7 +210,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=9).contains(&version) {
+        if application != APPLICATION || !(1..=SCHEMA_VERSION).contains(&version) {
             return Err(StoreError::Format);
         }
         connection.pragma_update(None, "query_only", true)?;
@@ -448,6 +449,16 @@ impl Ledger {
         at: i64,
     ) -> Result<bool> {
         state.active()?;
+        if event.id.starts_with("archive-reviewed/")
+            || (event.id.starts_with("archive/")
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM archive_reviews WHERE event=?1)",
+                    [&event.id],
+                    |r| r.get::<_, bool>(0),
+                )?)
+        {
+            return Err(Error::InvalidEvent.into());
+        }
         if governance::erased(tx, &event.scope, &event.id)? {
             return Err(StoreError::Research("evidence was erased"));
         }

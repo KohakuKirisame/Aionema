@@ -1,6 +1,7 @@
 //! Loopback-first HTTP console and a separate, authenticated message adapter contract.
 
 use super::*;
+mod archive_review;
 mod binding;
 mod intake;
 mod platforms;
@@ -745,6 +746,7 @@ pub fn router(app: App) -> Router {
         .route("/api/profiles/active", post(select_profile))
         .merge(binding::routes())
         .merge(intake::routes())
+        .merge(archive_review::routes())
         .merge(reflection::routes())
         .merge(social::routes())
         .merge(research::routes())
@@ -769,6 +771,15 @@ pub fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/archive-review.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/archive-review.js"),
                 )
             }),
         )

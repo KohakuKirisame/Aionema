@@ -3,6 +3,7 @@ mod backup;
 mod bundle;
 mod canonical;
 mod exchange;
+mod instance;
 mod portable_zip;
 mod semantic;
 pub mod transfer;
@@ -116,7 +117,11 @@ impl Intake {
             *categories.entry(&e.item.category).or_default()+=1;
             for origin in &e.origins{origins.insert(origin.key.as_str());}
             let mut row=json!({"key":e.item.key,"category":e.item.category,"status":e.item.status,"origins":e.origins,"parents":e.item.parents,"unresolved":e.unresolved});
-            if details{row["material"]=json!(e.item);}
+            if details {
+                if e.item.category.starts_with("legacy-") && !e.item.status.available() {
+                    row["source_location"] = json!({"path":e.item.metadata["source_path"],"table":e.item.metadata["table"],"row_id":e.item.metadata["row_id"],"receipt_evidence":e.item.metadata["receipt_evidence"]});
+                } else {row["material"]=json!(e.item);}
+            }
             row
         }).collect();
         json!({"reference":REFERENCE,"source":self.source,"counts":categories,"origins":origins,"objects":objects})
@@ -175,6 +180,9 @@ fn read_bounded(input: impl Read, limit: u64) -> Result<Vec<u8>> {
     Ok(out)
 }
 pub fn inspect_file(path: &Path) -> Result<Intake> {
+    if path.is_dir() {
+        return backup::directory(path);
+    }
     if !path.is_file() {
         return Err(bad("expected a regular source file"));
     }
@@ -216,7 +224,11 @@ pub fn inspect_upload(name: &str, bytes: &[u8]) -> Result<Intake> {
             }
         }
     }
-    let intake = inspect(name, bytes)?;
+    let intake = if bytes.starts_with(b"PK") {
+        bundle::scan_bounded(bytes, sha(bytes), 2000)?
+    } else {
+        inspect(name, bytes)?
+    };
     if intake.entries.len() > 2000 {
         return Err(bad("more than 2000 objects; use the local importer"));
     }

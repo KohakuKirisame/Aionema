@@ -21,7 +21,20 @@
 | 含人设的 `bot_config.toml` | 生效字段及保存的人设分开列出。其他配置区留在原文件中。 |
 | 表达 JSON v1、黑话 JSON v1/v2 | 情境、风格、词条、释义及源状态。待判定的词条仅存档。明确的私聊来源只能映射到私聊。 |
 | 知识级或完整级 `.amembundle` v1/v2 | 段落、实体、三元组，以及完整包中的情景、主张、人物画像和关联。v2 可含历史图片与描述。逐项校验文件和语义摘要。兼容向量列入清单，恒宇使用本地检索。 |
-| WebUI 整机 ZIP v1 | 核对分项数量、大小，读取其中的 `config/bot_config.toml` 和 `data/` 内语义包。原始数据库、其余配置、插件及日志只计入清单。逐条原聊天需要相应的原始记录。 |
+| WebUI 整机 ZIP v1 | 核对分项大小，读取其中的人设、语义包、已封存的 `data/MaiBot.db` 与有引用的图片。其他配置、插件和日志只登记清单。 |
+| 已封存的实例目录（本地命令） | 读取主数据库、人设及受支持的图片引用。原消息、表达、黑话和人物各自保留来源。未知表名、不可识别载荷、缺图和范围歧义在预检中报告。 |
+
+## 核实一条旧消息
+
+管理员导入原始聊天后，打开目标会话的「学习目录 → 旧档核实」。缺少可靠收件记录的原文只保存在管理员档案中。资料搜索、聊天回答、模型输入和后台反思均排除这些原文。
+
+1. 选择「待核实」，打开单条记录。对照发送者、来源实例、原记录 ID、原平台时间和文件指纹。原文与用于核对的来源保留在这个详情页。
+2. 有依据确认旧主体收到该消息后，填写依据并选择「核实收件并允许引用」。恒宇登记管理员、时间、理由和版本。旧平台缺失的接收时间继续标为未知。被核实的是收件经过，正文中的看法和事实主张仍要分别判断。
+3. 可在「已核实」中撤销并填写原因。本会话随后停止引用，相关待发动作、研究比较和依赖该条目的历史回答会失效。原件和审计在「已撤销」可查。已投递到外部聊天平台的副本遵循该平台的撤回机制。来源擦除另循独立治理入口，并清除派生物。
+
+目录导入使用已停写并完成 SQLite checkpoint 的副本。非空 WAL 或回滚日志会阻止预检。已被人为单独复制、丢失日志的主文件无法证明其完整性。WebUI ZIP 和目录共用稳定的旧记录 ID。封存源和恒宇的目标数据目录分开保存。[可公开的合成备份](../../crates/aionema-migration/tests/fixtures/instance-v149.zip)
+
+![已核实原始消息的管理员审计记录](../../assets/screens/receipt-review.png)
 
 ## 从命令行核对
 
@@ -29,6 +42,7 @@
 
 ```sh
 ./aionema-import inspect old.amembundle
+./aionema-import inspect /path/to/sealed-maibot-instance
 ./aionema-import scopes /path/to/data/life.db
 ./aionema-import plan /path/to/data/life.db old.amembundle mapping.json
 ./aionema-import apply /path/to/data/life.db old.amembundle mapping.json RECEIPT

@@ -217,6 +217,7 @@ async function reload() {
   $("research-bar").hidden = !mode.session;
   $("research-start").hidden = !!mode.session;
   $("intake-open").hidden = !!mode.session;
+  $("archive-review-open").hidden = !!mode.session;
   $("reflect-open").hidden = !!mode.session;
   $("social-open").hidden = !!mode.session;
   $("experiment-name").textContent = mode.session
@@ -1730,6 +1731,7 @@ $("social-mode").onchange = (e) =>
 // Import drafts live only in the open dialog. Each mapping edit invalidates its receipt.
 let intakeDraft = null;
 const intakeLabels = {
+  pending_review: "存档待核实",
   add: "写入目录",
   archive: "保留旧档",
   duplicate: "已存在",
@@ -1756,6 +1758,12 @@ const fileFormats = {
   "maibot-data-archive": "整机备份",
 };
 const archiveKinds = {
+  "legacy-message": "历史聊天原文",
+  "legacy-expression": "旧库表达",
+  "legacy-jargon": "旧库黑话",
+  "legacy-person": "原平台人物",
+  "legacy-individual": "旧库人物",
+  "legacy-image": "旧库图片",
   persona: "人设",
   expression: "表达",
   jargon: "黑话",
@@ -1781,6 +1789,14 @@ const archiveKinds = {
   "alias-override": "称呼修订",
 };
 const archiveNotes = {
+  directory_coverage: "已检查目录主库、人设及引用的图片",
+  inventory_only_columns: "只登记范围的字段",
+  inventory_only_table: "只登记名称的数据表",
+  missing_message_text: "没有可辨认的文字",
+  unmapped_message_payload: "原始消息载荷未完整解码",
+  missing_or_unsupported_table: "数据表缺失或版本不受支持",
+  unsupported_generated_columns: "生成列未读取",
+  unsupported_table_schema: "此表结构不受支持",
   verified_vectors_unused: "向量文件已校验，恒宇使用本地索引",
   original_chat_history_not_supplied: "记忆包未提供逐条聊天原文",
   only_personality_fields_read: "已提取人设字段",
@@ -1950,7 +1966,14 @@ function drawIntake(d, info) {
 function intakeResults(impact, omitted, d) {
   const counts = new Map();
   const rows = [
-    ...impact.results.map((r) => [r.key, r.decision, r.scope]),
+    ...impact.results.map((r) => [
+      r.key,
+      r.decision === "archive" &&
+      d.objects.get(r.key)?.status === "pending_review"
+        ? "pending_review"
+        : r.decision,
+      r.scope,
+    ]),
     ...omitted.map((r) => [r.key, r.reason, null]),
   ];
   for (const [, s] of rows) counts.set(s, (counts.get(s) || 0) + 1);

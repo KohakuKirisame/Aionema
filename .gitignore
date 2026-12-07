@@ -40,6 +40,7 @@
 !/crates/aionema-gateway/web/index.html
 !/crates/aionema-gateway/web/app.css
 !/crates/aionema-gateway/web/app.js
+!/crates/aionema-gateway/web/archive-review.js
 !/crates/aionema-gateway/tests/
 !/crates/aionema-gateway/tests/console.rs
 !/docs/guides/adapter.en.md
@@ -83,3 +84,11 @@
 !/assets/screens/import-review.png
 !/docs/guides/import.en.md
 !/docs/guides/import.zh-CN.md
+
+!/crates/aionema-migration/tests/instance_backup.rs
+!/crates/aionema-migration/tests/fixtures/instance-v149.zip
+
+!/crates/aionema-gateway/tests/archives/
+!/crates/aionema-gateway/tests/archives/mod.rs
+
+!/assets/screens/receipt-review.png

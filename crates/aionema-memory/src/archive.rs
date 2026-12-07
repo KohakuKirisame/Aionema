@@ -13,6 +13,8 @@ pub enum Status {
     Frozen,
     Inactive,
     Deleted,
+    /// A source message whose receipt must be verified by an operator.
+    PendingReview,
 }
 impl Status {
     pub fn available(self) -> bool {

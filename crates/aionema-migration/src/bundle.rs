@@ -135,10 +135,13 @@ fn validate_members(z: &mut Archive<'_>, m: &Value) -> Result<BTreeMap<String, S
     Ok(hashes)
 }
 pub(super) fn scan(bytes: &[u8], hash: String) -> Result<Intake> {
+    scan_bounded(bytes, hash, 50_000)
+}
+pub(super) fn scan_bounded(bytes: &[u8], hash: String, max_rows: usize) -> Result<Intake> {
     let mut z = Archive::open(bytes)?;
     let m = json_member(&mut z, "manifest.json", 2 * 1024 * 1024)?;
     if m["format"] == "maibot-data-archive" {
-        return crate::backup::scan(z, hash, &m);
+        return crate::backup::scan(z, hash, &m, max_rows);
     }
     let ver = m["format_version"].as_u64().unwrap_or(0);
     let level = string(&m, "content_level");

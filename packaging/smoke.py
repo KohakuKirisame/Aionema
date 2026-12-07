@@ -92,6 +92,55 @@ class Console:
             proof = self.call(path+"/reply-sources?"+urllib.parse.urlencode({"event":result["messages"][-1]["event"]}))
             assert any(r["kind"] == "jargon" and r["text"] == "the observation bell" for r in proof["sources"])
 
+    def verify_pending_messages(self, state, seed):
+        name = "Release receipt review"
+        if seed:
+            room = self.call("/api/rooms", {"conversation": name})
+        else:
+            room = next(r for r in state["rooms"] if r["scope"]["conversation"] == name)
+        path = "/api/rooms/" + room["id"]
+        reviews = path + "/archive-reviews"
+        marker = "quiet-orbit"
+        if seed:
+            fixture = Path(__file__).resolve().parents[1] / "crates/aionema-migration/tests/fixtures/instance-v149.zip"
+            upload = {"name": fixture.name, "data": base64.b64encode(fixture.read_bytes()).decode()}
+            inspection = self.call("/api/intake/inspect", upload)
+            assert marker not in json.dumps(inspection)
+            item = next(i for i in inspection["items"] if i["key"] == "instance/mai_messages/2")
+            assert item["status"] == "pending_review"
+            origin, = item["origins"]
+            body = {"file": upload, "mapping": {"life": state["life"], "namespace": "release-old-instance",
+                "routes": {origin["key"]: {"source_audience": "group", "to": room["scope"]}}, "only": [item["key"]]}}
+            plan = self.call("/api/intake/preview", body)
+            assert marker not in json.dumps(plan)
+            self.call("/api/intake/apply", {**body,"receipt":plan["review"]["impact"]["receipt"],"ticket":plan["ticket"]})
+            pending = self.call(reviews+"?status=pending_review")
+            row, = pending["items"]
+            assert not pending["has_more"] and marker not in json.dumps(pending)
+            assert marker not in json.dumps(self.call(path+"/catalog"))
+            def ask(message_id):
+                result = self.call(path+"/messages", {"id": message_id, "text": "What do you remember?"})
+                return next(v["text"] for v in reversed(result["messages"]) if v["from_subject"])
+            assert marker not in ask("before-receipt-verification")
+            detail_path = reviews+"/item?"+urllib.parse.urlencode({"event":row["event"]})
+            detail = self.call(detail_path)
+            assert marker in detail["source"]["text"] and not detail["history"]
+            def submit(detail, action, reason):
+                review = detail["review"]
+                return self.call(reviews+"/item", {"event":review["event"],"version":review["version"],"action":action,
+                    "reason":reason,"ticket":detail["ticket"]})
+            result = submit(detail,"verify","Checked the synthetic reference transcript")
+            assert result["review"]["status"] == "verified" and len(result["history"]) == 1
+            reply = ask("after-receipt-verification")
+            assert "According to the imported record" in reply and marker in reply
+            latest = self.call(detail_path)
+            result = submit(latest,"revoke","The synthetic intake observation was withdrawn")
+            assert result["review"]["status"] == "revoked" and len(result["history"]) == 2
+            assert marker not in ask("after-receipt-revocation")
+        revoked = self.call(reviews+"?status=revoked")["items"]
+        assert len(revoked) == 1 and revoked[0]["version"] == 2
+        assert marker not in json.dumps(self.call(path+"/catalog"))
+
     def ready(self):
         for _ in range(120):
             try:
@@ -123,6 +172,7 @@ class Console:
         if seed:
             self.verify_binding(room)
         self.verify_import(state, seed)
+        self.verify_pending_messages(state, seed)
         return state["life"]
 
 

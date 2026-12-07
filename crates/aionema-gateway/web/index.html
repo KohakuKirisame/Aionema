@@ -17,6 +17,7 @@
     <link rel="icon" href="/brand.svg" />
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/app.js"></script>
+    <script defer src="/archive-review.js"></script>
   </head>
   <body>
     <a class="skip" id="skip" href="#token">跳到登录表单</a>
@@ -192,6 +193,7 @@
             </div>
             <div class="rowhead">
               <button id="intake-open" type="button">从文件导入</button>
+              <button id="archive-review-open" type="button">旧档核实</button>
               <button id="social-open" type="button">知识与关系</button>
               <button id="reflect-open" type="button">反思作业</button
               ><button id="research-start" type="button">开启研究模式</button>
@@ -276,6 +278,30 @@
       <h2 id="sources-title">这条回答的依据</h2>
       <p id="sources-scope" class="meta"></p>
       <div id="sources-list"></div>
+    </dialog>
+    <dialog id="archive-review-dialog" aria-labelledby="archive-review-title">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭旧档核实">×</button>
+      </form>
+      <h2 id="archive-review-title" tabindex="-1">旧档核实</h2>
+      <p class="meta" id="archive-review-room"></p>
+      <div id="archive-review-index">
+        <label for="archive-review-filter">收件核实状态</label>
+        <select id="archive-review-filter">
+          <option value="pending_review">待核实</option>
+          <option value="verified">已核实</option>
+          <option value="revoked">已撤销</option>
+        </select>
+        <div id="archive-review-list"></div>
+        <div id="archive-review-pages"></div>
+      </div>
+      <div id="archive-review-item" hidden></div>
+      <p
+        id="archive-review-status"
+        class="feedback"
+        aria-live="polite"
+        role="status"
+      ></p>
     </dialog>
     <dialog id="intake-dialog" aria-labelledby="intake-title">
       <form method="dialog" class="dialog-close">

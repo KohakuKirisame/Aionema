@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.6 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.7 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.6) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.7) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -44,6 +44,8 @@ Change a phrase, a sticker or a memory on a checkpoint branch and inspect the ne
 **从旧档找到一句话的来历。** 将 MaiBot 旧档里的黑话映射到会话，预览后写入。再问 Aster 这句话的意思，点击「查看回答依据」即可追溯来源。[旧档导入](docs/guides/import.zh-CN.md)
 
 **Follow an old phrase back to its source.** Map an archived entry to a room, review the result and ask Aster about it. Open the sources beside the reply to see the record that was available for that decision. [Archive import](docs/guides/import.en.md)
+
+**核实旧消息 · Verify historical receipt.** 旧聊天记录缺少收件依据时，原文先进入管理员档案。核实后可以引用，撤销后停止使用。 Historical messages with uncertain delivery enter the administrator archive. Verification makes a source available to its room, and withdrawal removes it from recall.
 
 ## 星空下的约定 · A promise under the stars
 

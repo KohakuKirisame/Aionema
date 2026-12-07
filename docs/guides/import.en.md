@@ -21,7 +21,20 @@ Contracts were checked against the pinned MaiBot exporter and WebUI formats. [Ma
 | `bot_config.toml` with personality fields | Current fields and saved profiles appear separately. Other configuration sections stay in the source file. |
 | Expression v1 and jargon v1/v2 JSON | Situations, styles, words, meanings and source state. Unjudged terms remain archival. A known direct source can only map to a direct conversation. |
 | Knowledge and full `.amembundle` v1/v2 | Passages, entities and triples. A full bundle adds episodes, claims, profile statements and evidence links. Version 2 can include historical images and descriptions. Component and semantic digests are verified. Vector files are inventoried. Retrieval uses Aionema's local index. |
-| WebUI backup ZIP v1 | Part counts and sizes, its `config/bot_config.toml` and semantic bundles under `data/`. Raw databases, other settings, plugins and logs contribute to the inventory. Message-level history requires the original records. |
+| WebUI backup ZIP v1 | Checks each part and reads the persona, portable memory bundles, sealed `data/MaiBot.db` and referenced image files. Other configuration, plugins and logs remain inventory entries. |
+| Sealed instance directory (local executable) | Reads the primary database, persona fields and supported image references. Messages, expressions, jargon and people retain their provenance. The inspector reports unknown tables, unsupported message payloads, unavailable images and ambiguous source rooms. |
+
+## Verify receipt of a historical message
+
+After importing a database, open its destination room and choose **学习目录 → 旧档核实**. Messages lacking reliable evidence of receipt stay in the administrator archive. Search, chat, model inputs and background reflection exclude their text.
+
+1. Select the pending filter (**待核实**) and open a single record. Check the original sender, source deployment, source row ID, original timestamps and file fingerprints.
+2. Once there is evidence that the old bot received the message, enter the reason and choose **核实收件并允许引用**. Aionema records the administrator, time, reason and revision. Missing source timestamps remain unknown. Verification establishes receipt. Claims and opinions in the message retain their original epistemic status.
+3. To withdraw verification, open the verified filter (**已核实**) and record the reason. The room stops using that source. Dependent queued actions, study comparisons and answers lose their evidence. Administrators can still inspect the original and audit history under **已撤销**. Copies already delivered on an external platform follow that platform’s withdrawal rules. Erasing a source follows the separate governance operation and removes dependent material.
+
+Use a stopped, checkpointed copy of the source instance. A nonempty SQLite WAL or rollback journal blocks intake. A database copied without its journal cannot prove that the omitted file held no committed changes. ZIP and directory intake share stable source row IDs. Keep the sealed source separate from the destination ledger. [Public synthetic backup](../../crates/aionema-migration/tests/fixtures/instance-v149.zip)
+
+![Administrator audit after verifying receipt](../../assets/screens/receipt-review.png)
 
 ## Local review
 
@@ -29,6 +42,7 @@ Run these commands from the extracted package. On Windows, use `aionema-import.e
 
 ```sh
 ./aionema-import inspect old.amembundle
+./aionema-import inspect /path/to/sealed-maibot-instance
 ./aionema-import scopes /path/to/data/life.db
 ./aionema-import plan /path/to/data/life.db old.amembundle mapping.json
 ./aionema-import apply /path/to/data/life.db old.amembundle mapping.json RECEIPT
