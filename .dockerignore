@@ -20,6 +20,8 @@
 !packaging/package.py
 !Dockerfile
 !docs/
+docs/**
 !docs/guides/
+docs/guides/**
 !docs/guides/recall-policy.wat
 !docs/guides/recall-policy.wasm

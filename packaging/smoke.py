@@ -164,7 +164,29 @@ def native(package):
         print(f"Verified launcher, health, authentication, chat, learning and restart for {package.name}")
 
 
+def check_document_context():
+    root = Path(__file__).resolve().parents[1]
+    with tempfile.TemporaryDirectory(prefix="Aionema context ") as tmp:
+        context = Path(tmp) / "context"
+        context.mkdir()
+        (context / ".dockerignore").write_bytes((root / ".dockerignore").read_bytes())
+        public = {Path("docs/guides/recall-policy.wasm"), Path("docs/guides/recall-policy.wat")}
+        for path in public:
+            (context / path).parent.mkdir(parents=True, exist_ok=True)
+            (context / path).write_bytes((root / path).read_bytes())
+        for path in ("docs/PROPOSAL.md", "docs/sources/example.md", "docs/development/run.json", "docs/guides/scratch.md"):
+            target = context / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("synthetic build-context fixture")
+        exported = Path(tmp) / "exported"
+        subprocess.run(["docker", "buildx", "build", "--file", "-", "--output",
+                        f"type=local,dest={exported}", str(context)],
+                       input=b"FROM scratch\nCOPY docs/ /docs/\n", check=True)
+        assert {file.relative_to(exported) for file in exported.rglob("*") if file.is_file()} == public
+
+
 def container():
+    check_document_context()
     port = free_port()
     token = "compose-smoke-only-operator-token"
     env = dict(os.environ, AIONEMA_PORT=str(port), AIONEMA_ADMIN_TOKEN=token)
