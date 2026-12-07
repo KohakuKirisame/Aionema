@@ -1,0 +1,125 @@
+//! Bounded inspection of archive members. Member names are never filesystem destinations.
+use super::{Error, Result, bad, read_bounded};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::{Cursor, Read};
+use zip::{CompressionMethod, ZipArchive};
+
+const MAX_MEMBERS: usize = 4096;
+pub const MAX_MEMBER: u64 = 256 * 1024 * 1024;
+const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
+fn number(bytes: &[u8], start: usize, width: usize) -> Result<u64> {
+    let s = bytes
+        .get(start..start.checked_add(width).ok_or(Error::Zip)?)
+        .ok_or(Error::Zip)?;
+    let mut word = [0u8; 8];
+    word[..width].copy_from_slice(s);
+    Ok(u64::from_le_bytes(word))
+}
+fn member_count(bytes: &[u8]) -> Result<usize> {
+    let end = bytes.len().checked_sub(22).ok_or(Error::Zip)?;
+    let at = (end.saturating_sub(65535)..=end)
+        .rev()
+        .find(|&i| {
+            bytes[i..].starts_with(b"PK\x05\x06")
+                && number(bytes, i + 20, 2).ok() == Some((end - i) as u64)
+        })
+        .ok_or(Error::Zip)?;
+    let mut count = number(bytes, at + 10, 2)?;
+    if count == 65535 || number(bytes, at + 16, 4)? == u32::MAX as u64 {
+        let locator = at.checked_sub(20).ok_or(Error::Zip)?;
+        if !bytes[locator..].starts_with(b"PK\x06\x07") {
+            return Err(Error::Zip);
+        }
+        let record = usize::try_from(number(bytes, locator + 8, 8)?).map_err(|_| Error::Zip)?;
+        if !bytes
+            .get(record..)
+            .is_some_and(|s| s.starts_with(b"PK\x06\x06"))
+        {
+            return Err(Error::Zip);
+        }
+        count = number(bytes, record.checked_add(32).ok_or(Error::Zip)?, 8)?;
+    }
+    if count == 0 || count > MAX_MEMBERS as u64 {
+        return Err(bad("invalid ZIP member count"));
+    }
+    Ok(count as usize)
+}
+pub struct Archive<'a> {
+    zip: ZipArchive<Cursor<&'a [u8]>>,
+    pub members: BTreeMap<String, u64>,
+}
+impl<'a> Archive<'a> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self> {
+        let count = member_count(bytes)?;
+        let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+        if zip.len() != count || zip.offset() != 0 {
+            return Err(bad("ambiguous ZIP member directory"));
+        }
+        let mut members = BTreeMap::new();
+        let mut sum = 0u64;
+        for i in 0..count {
+            let item = zip.by_index_raw(i)?;
+            let name = std::str::from_utf8(item.name_raw())
+                .map_err(|_| bad("unsupported member name encoding"))?;
+            let path = name.strip_suffix('/').unwrap_or(name);
+            if path.is_empty()
+                || path.len() > 1024
+                || path.contains(['\\', ':'])
+                || path.chars().any(char::is_control)
+                || path.split('/').any(|p| matches!(p, "" | "." | ".."))
+                || item.is_symlink()
+                || item.encrypted()
+                || item
+                    .unix_mode()
+                    .is_some_and(|m| !matches!(m & 0o170000, 0 | 0o100000 | 0o040000))
+            {
+                return Err(bad("unsupported archive member type or name"));
+            }
+            if !matches!(
+                item.compression(),
+                CompressionMethod::Stored | CompressionMethod::Deflated
+            ) {
+                return Err(bad("unsupported ZIP compression"));
+            }
+            if item.size() > MAX_MEMBER {
+                return Err(bad("ZIP member exceeds 256 MiB"));
+            }
+            sum = sum.checked_add(item.size()).ok_or(Error::Zip)?;
+            if sum > MAX_TOTAL {
+                return Err(bad("ZIP members exceed 1 GiB"));
+            }
+            if !item.is_dir() && members.insert(name.into(), item.size()).is_some() {
+                return Err(bad("duplicate ZIP member"));
+            }
+        }
+        if zip.has_overlapping_files()? {
+            return Err(bad("overlapping archive members"));
+        }
+        Ok(Self { zip, members })
+    }
+    pub fn read(&mut self, name: &str, limit: u64) -> Result<Vec<u8>> {
+        let expected = *self
+            .members
+            .get(name)
+            .ok_or_else(|| bad("required ZIP member missing"))?;
+        if expected > limit {
+            return Err(bad("member exceeds its data-type limit"));
+        }
+        let data = read_bounded(self.zip.by_name(name)?, expected)?;
+        if data.len() as u64 != expected {
+            return Err(bad("truncated archive member"));
+        }
+        Ok(data)
+    }
+    pub fn hash(&mut self, name: &str) -> Result<String> {
+        let expected = *self.members.get(name).ok_or(Error::Zip)?;
+        let entry = self.zip.by_name(name)?;
+        let mut src = entry.take(expected + 1);
+        let mut digest = Sha256::new();
+        if std::io::copy(&mut src, &mut digest)? != expected {
+            return Err(bad("member length disagrees with its directory"));
+        }
+        Ok(format!("{:x}", digest.finalize()))
+    }
+}

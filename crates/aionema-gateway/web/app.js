@@ -38,6 +38,8 @@ function status(text) {
   $("status").hidden = !text;
 }
 function loginView() {
+  clearFinder();
+  clearSources();
   bindingFetch++;
   reviewDraft = null;
   store.room = null;
@@ -214,6 +216,7 @@ async function reload() {
   store.research = mode.session;
   $("research-bar").hidden = !mode.session;
   $("research-start").hidden = !!mode.session;
+  $("intake-open").hidden = !!mode.session;
   $("reflect-open").hidden = !!mode.session;
   $("social-open").hidden = !!mode.session;
   $("experiment-name").textContent = mode.session
@@ -224,7 +227,7 @@ async function reload() {
   $("room-title").textContent =
     room.scope.conversation +
     (room.scope.topic ? " / " + room.scope.topic : "");
-  $("library-room").textContent = room.scope.conversation;
+  $("library-room").textContent = roomLabel(room);
   $("room-platform").textContent =
     room.scope.platform +
     " / " +
@@ -258,6 +261,17 @@ function renderTimeline() {
     bubble.append(el("div", line.display + " · " + date(line.at), "meta"));
     if (line.text) bubble.append(el("div", line.text, "bodytext"));
     if (line.media) bubble.append(media(line.media, line.text));
+    row.dataset.event = line.event;
+    row.dataset.side = line.from_subject ? "reply" : "message";
+    row.tabIndex = -1;
+    if (line.from_subject) {
+      const sources = button(
+        "查看回答依据",
+        () => showSources(line),
+        "source-link",
+      );
+      bubble.append(sources);
+    }
     row.append(avatar, bubble);
     return row;
   });
@@ -281,6 +295,7 @@ function renderCounts() {
         "",
         () => {
           $("kind").value = kind;
+          $("search").value = "";
           renderCatalog();
           navigate("library");
         },
@@ -309,6 +324,28 @@ function renderCounts() {
 function renderCatalog() {
   const query = $("search").value.trim().toLocaleLowerCase();
   const kind = $("kind").value;
+  const typeButtons = [["", "全部"], ...Object.entries(types)].map(
+    ([key, label]) => {
+      const count = key
+        ? store.items.filter((i) => i.kind === key).length
+        : store.items.length;
+      const b = button(
+        label + " " + count,
+        () => {
+          $("kind").value = key;
+          renderCatalog();
+          [...$("catalog-types").children]
+            .find((node) => node.dataset.kind === key)
+            ?.focus();
+        },
+        "type-filter",
+      );
+      b.dataset.kind = key;
+      b.setAttribute("aria-pressed", String(key === kind));
+      return b;
+    },
+  );
+  replace("catalog-types", ...typeButtons);
   const items = store.items.filter(
     (i) =>
       (!kind || i.kind === kind) &&
@@ -345,6 +382,8 @@ function renderCatalog() {
   replace("library-list", ...nodes);
 }
 async function inspect(id) {
+  const generation = store.request,
+    room = store.room;
   try {
     const data = await api(
       "/api/rooms/" +
@@ -352,6 +391,12 @@ async function inspect(id) {
         (store.research ? "/research/catalog/" : "/catalog/") +
         encodeURIComponent(id),
     );
+    if (
+      generation !== store.request ||
+      room !== store.room ||
+      $("workspace").hidden
+    )
+      return;
     const i = data.current,
       body = el("div");
     body.append(
@@ -366,6 +411,7 @@ async function inspect(id) {
         i.speaker +
           " · " +
           ({
+            inherited: "旧档资料",
             observation: "观察",
             self_report: "自述",
             inference: "模型归纳",
@@ -378,12 +424,25 @@ async function inspect(id) {
           date(i.at),
         "small",
       ),
-      el("h3", "来源消息", "detail-title"),
+      el(
+        "h3",
+        i.basis === "inherited" ? "旧档来源" : "来源消息",
+        "detail-title",
+      ),
     );
     for (const e of data.evidence) {
       const block = el("div", undefined, "evidence");
       block.append(el("strong", e.speaker), el("div", e.text));
       body.append(block);
+    }
+    for (const a of data.archives || []) {
+      const row = el("details");
+      row.append(
+        el("summary", a.material.category + " · " + a.namespace),
+        el("p", "来源条目 " + a.material.key, "detail-text"),
+        el("p", "文件 SHA-256 " + a.archive_sha256.join(", "), "detail-text"),
+      );
+      body.append(row);
     }
     if (data.versions.length > 1) {
       body.append(el("h3", "修订历史", "detail-title"));
@@ -945,21 +1004,39 @@ $("nav").addEventListener("click", (e) => {
   const b = e.target.closest("[data-view]");
   if (b) navigate(b.dataset.view);
 });
-$("room").onchange = async () => {
-  store.room = $("room").value;
-  sessionStorage.setItem("aionema.room", store.room);
-  $("message").value = "";
-  clearFile();
-  try {
+async function switchRoom(id) {
+  if (!store.rooms.some((r) => r.id === id)) return;
+  if (store.room === id) {
     await reload();
-  } catch (e) {
-    status(e.message);
+    return;
   }
-};
+  store.room = id;
+  $("room").value = id;
+  sessionStorage.setItem("aionema.room", id);
+  store.request++;
+  store.research = null;
+  store.items = [];
+  store.messages = [];
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  $("search").value = "";
+  $("kind").value = "";
+  $("message").value = "";
+  $("research-bar").hidden = true;
+  $("composer").hidden = true;
+  clearFile();
+  renderCounts();
+  renderCatalog();
+  replace("timeline");
+  replace("detail-body");
+  await reload();
+}
+$("room").onchange = () =>
+  switchRoom($("room").value).catch((e) => status(e.message));
 $("search").oninput = renderCatalog;
 $("kind").onchange = renderCatalog;
-$("open-library").onclick = () => {
+$("open-library").onclick = $("mobile-library").onclick = () => {
   $("kind").value = "";
+  $("search").value = "";
   renderCatalog();
   navigate("library");
 };
@@ -1649,3 +1726,617 @@ $("social-kind").onchange = () => {
 };
 $("social-mode").onchange = (e) =>
   socialAction(store.room, "mode", { mode: e.target.value });
+
+// Import drafts live only in the open dialog. Each mapping edit invalidates its receipt.
+let intakeDraft = null;
+const intakeLabels = {
+  add: "写入目录",
+  archive: "保留旧档",
+  duplicate: "已存在",
+  retire: "撤下旧版",
+  tombstone: "登记删除",
+  erased: "已擦除",
+  conflict: "内容冲突",
+  missing_evidence: "缺少来源",
+  unmapped_source: "待映射",
+  audience_mismatch: "群聊／私聊不符",
+  multiple_source_scopes: "来源跨会话",
+  missing_or_excluded_evidence: "依赖条目未导入",
+  unresolved_source_reference: "来源缺失",
+  cyclic_or_dependent_record: "依赖未能解析",
+  not_selected: "未选择",
+  unknown_source_scope: "来源范围未知",
+};
+const fileFormats = {
+  "maibot.personality": "人设文件",
+  "maibot.bot_config": "人设配置",
+  "maibot.expression.export": "表达方式",
+  "maibot.jargon.export": "黑话词条",
+  "a-memorix-memory-bundle": "长期记忆包",
+  "maibot-data-archive": "整机备份",
+};
+const archiveKinds = {
+  persona: "人设",
+  expression: "表达",
+  jargon: "黑话",
+  paragraph: "段落",
+  entity: "实体",
+  relation: "关系",
+  episode: "情景摘要",
+  claim: "有来源的主张",
+  profile: "历史人物画像",
+  "extracted-entity": "提取的实体",
+  "extracted-triple": "提取的三元组",
+  "paragraph-state": "段落状态",
+  "episode-paragraph": "摘要与段落的关联",
+  "paragraph-entity": "段落与实体的关联",
+  "paragraph-relation": "段落与关系的关联",
+  external: "外部记录引用",
+  "claim-evidence": "主张依据",
+  "claim-transition": "主张变更",
+  "image-occurrence": "历史图片",
+  "image-link": "图片关联",
+  "image-observation": "图片描述",
+  "profile-override": "历史画像修订",
+  "alias-override": "称呼修订",
+};
+const archiveNotes = {
+  verified_vectors_unused: "向量文件已校验，恒宇使用本地索引",
+  original_chat_history_not_supplied: "记忆包未提供逐条聊天原文",
+  only_personality_fields_read: "已提取人设字段",
+  incomplete_current_profile: "当前人设字段不完整",
+  inventory_only: "仅列入清单",
+  unknown_semantic_table: "保留待识别的数据表",
+  uninterpreted_component: "保留待识别的文件成员",
+  image_unsupported_by_host: "宿主无法显示该图片",
+  orphan_image_asset: "图片缺少出现记录",
+  image_above_native_limit: "图片超过宿主限制",
+};
+function archiveKind(key) {
+  return archiveKinds[key] || key;
+}
+function clearIntake() {
+  intakeDraft = null;
+  $("intake-selection").hidden = false;
+  $("intake-title").textContent = "从旧档导入";
+  $("intake-file").value = "";
+  $("intake-status").textContent = "";
+  replace("intake-config");
+  replace("intake-result");
+}
+function invalidateImport(d) {
+  d.sequence++;
+  d.confirmation = null;
+  replace("intake-result");
+  $("intake-status").textContent = "";
+}
+function importMapping(d) {
+  const routes = Object.create(null);
+  for (const row of d.routes) {
+    const room = store.rooms.find((r) => r.id === row.select.value);
+    if (room && row.audience.value)
+      routes[row.origin] = {
+        source_audience: row.audience.value,
+        to: room.scope,
+      };
+  }
+  return {
+    life: $("life-id").textContent,
+    namespace: d.namespace.value.trim(),
+    routes,
+    only: [...d.selected].sort(),
+    exclude: [...d.keys].filter((k) => !d.selected.has(k)).sort(),
+    birth_persona: null,
+  };
+}
+function drawIntake(d, info) {
+  const config = $("intake-config");
+  config.append(
+    el(
+      "h3",
+      (fileFormats[info.source.format] || info.source.format) +
+        (info.source.level
+          ? " · " + (info.source.level === "knowledge" ? "知识级" : "完整级")
+          : ""),
+    ),
+  );
+  const label = el("label", "来源实例名称");
+  d.namespace = el("input");
+  d.namespace.placeholder = "例如：原天文社机器人";
+  d.namespace.maxLength = 160;
+  label.append(d.namespace);
+  config.append(label);
+  config.append(el("p", "重复导入同一部署的旧档时沿用这个名称。", "meta"));
+  for (const [origin, knownAudience] of Object.entries(info.origins)) {
+    const row = el("fieldset"),
+      audience = el("select"),
+      select = el("select");
+    row.append(
+      el(
+        "legend",
+        origin.startsWith("unscoped/")
+          ? "来源文件未指定会话"
+          : origin === "persona-library"
+            ? "旧档人设库"
+            : origin,
+      ),
+    );
+    const aLabel = el("label", "来源会话类型"),
+      tLabel = el("label", "恒宇目标会话");
+    for (const [value, name] of [
+      ["", "选择类型"],
+      ["group", "群聊"],
+      ["direct", "私聊"],
+    ])
+      audience.add(new Option(name, value));
+    audience.value = knownAudience || "";
+    audience.disabled = !!knownAudience;
+    const options = () => {
+      select.replaceChildren(new Option("留待映射", ""));
+      for (const r of store.rooms.filter(
+        (r) => r.scope.audience === audience.value,
+      )) {
+        select.add(
+          new Option(
+            [
+              r.scope.platform,
+              r.scope.account,
+              r.scope.conversation,
+              r.scope.topic,
+            ]
+              .filter(Boolean)
+              .join(" / "),
+            r.id,
+          ),
+        );
+      }
+    };
+    options();
+    audience.onchange = () => {
+      options();
+      invalidateImport(d);
+    };
+    select.onchange = () => invalidateImport(d);
+    aLabel.append(audience);
+    tLabel.append(select);
+    row.append(aLabel, tLabel);
+    config.append(row);
+    d.routes.push({ origin, audience, select });
+  }
+  const selection = el("details"),
+    summary = el("summary");
+  const count = () => {
+    summary.textContent =
+      "选择条目 · " + d.selected.size + " / " + info.items.length;
+  };
+  count();
+  selection.append(summary);
+  const checks = el("div", undefined, "intake-checks");
+  for (const item of info.items) {
+    const label = el("label"),
+      box = el("input");
+    box.type = "checkbox";
+    box.checked = true;
+    box.onchange = () => {
+      if (box.checked) d.selected.add(item.key);
+      else d.selected.delete(item.key);
+      count();
+      invalidateImport(d);
+    };
+    label.append(
+      box,
+      el(
+        "span",
+        archiveKind(item.category) +
+          (item.title !== item.category ? " · " + item.title : ""),
+      ),
+    );
+    checks.append(label);
+  }
+  selection.append(checks);
+  config.append(selection);
+  if (info.source.notes.length) {
+    const notes = el("details");
+    notes.append(el("summary", "文件核验说明"));
+    for (const n of info.source.notes)
+      notes.append(
+        el("p", (archiveNotes[n.code] || n.code) + " · " + n.subject, "meta"),
+      );
+    config.append(notes);
+  }
+  d.namespace.oninput = () => invalidateImport(d);
+  config.append(button("预览导入结果", () => reviewIntake(d), "primary"));
+}
+function intakeResults(impact, omitted, d) {
+  const counts = new Map();
+  const rows = [
+    ...impact.results.map((r) => [r.key, r.decision, r.scope]),
+    ...omitted.map((r) => [r.key, r.reason, null]),
+  ];
+  for (const [, s] of rows) counts.set(s, (counts.get(s) || 0) + 1);
+  const details = el("details");
+  details.open = rows.length <= 8;
+  details.append(el("summary", "逐项结果"));
+  for (const [key, s, scope] of rows) {
+    const item = d.objects.get(key);
+    const label = item
+      ? item.title === item.category
+        ? archiveKind(item.category)
+        : item.title
+      : key;
+    details.append(
+      el(
+        "p",
+        (intakeLabels[s] || s) +
+          " · " +
+          label +
+          (scope ? " → " + roomLabel({ scope }) : ""),
+        "meta",
+      ),
+    );
+  }
+  return [
+    el(
+      "p",
+      [...counts]
+        .map(([k, v]) => (intakeLabels[k] || k) + " " + v)
+        .join(" · ") || "没有可导入的条目。",
+    ),
+    details,
+  ];
+}
+function intakeStage(title, selection) {
+  $("intake-title").textContent = title;
+  $("intake-selection").hidden = !selection;
+  $("intake-dialog").scrollTop = 0;
+  $("intake-title").focus();
+}
+function editIntake(d) {
+  invalidateImport(d);
+  intakeStage("调整导入范围", true);
+  d.namespace.focus();
+}
+async function reviewIntake(d) {
+  invalidateImport(d);
+  const n = d.sequence,
+    mapping = importMapping(d);
+  if (!mapping.namespace) {
+    $("intake-status").textContent = "请填写来源实例名称。";
+    return;
+  }
+  $("intake-status").textContent = "正在隔离副本中回放…";
+  try {
+    const x = await api("/api/intake/preview", "POST", {
+      file: d.file,
+      mapping,
+    });
+    if (intakeDraft !== d || n !== d.sequence) return;
+    d.confirmation = {
+      mapping,
+      receipt: x.review.impact.receipt,
+      ticket: x.ticket,
+    };
+    intakeStage("核对导入结果", false);
+    const nodes = intakeResults(x.review.impact, x.review.omitted, d);
+    const actions = el("div", undefined, "intake-actions");
+    actions.append(button("返回调整", () => editIntake(d)));
+    nodes.unshift(
+      el("p", d.file.name + " · " + d.namespace.value.trim(), "meta"),
+    );
+    if (
+      x.review.impact.results.some((r) =>
+        ["retire", "tombstone"].includes(r.decision),
+      )
+    )
+      nodes.push(
+        el(
+          "p",
+          "已选旧档含撤销记录，确认后会同时撤下依赖这些来源的资料。",
+          "feedback",
+        ),
+      );
+    if (
+      x.review.impact.results.some((r) =>
+        ["add", "archive", "tombstone", "retire"].includes(r.decision),
+      )
+    )
+      actions.append(
+        button("确认写入已映射资料", () => commitIntake(d), "primary"),
+      );
+    replace("intake-result", ...nodes, actions);
+    $("intake-status").textContent = "已在隔离副本中回放。确认后写入当前主体。";
+  } catch (e) {
+    if (intakeDraft === d && n === d.sequence)
+      $("intake-status").textContent = e.message;
+  }
+}
+async function commitIntake(d) {
+  const c = d.confirmation;
+  if (!c) return;
+  invalidateImport(d);
+  const n = d.sequence;
+  $("intake-status").textContent = "正在写入已确认的资料…";
+  try {
+    const result = await api("/api/intake/apply", "POST", {
+      file: d.file,
+      ...c,
+    });
+    if (intakeDraft !== d || n !== d.sequence) {
+      if (!$("workspace").hidden) await reload();
+      return;
+    }
+    intakeStage("已导入旧档", false);
+    const links = el("div", undefined, "intake-actions");
+    const mentioned = result.impact.results
+      .filter((r) => r.event)
+      .map((r) => r.scope);
+    for (const target of store.rooms.filter((room) =>
+      mentioned.some((s) =>
+        ["platform", "account", "audience", "conversation", "topic"].every(
+          (k) => s[k] === room.scope[k],
+        ),
+      ),
+    )) {
+      links.append(
+        button("查看" + target.scope.conversation + "的资料", async () => {
+          $("intake-dialog").close();
+          await switchRoom(target.id);
+          $("kind").value = "";
+          $("search").value = "";
+          renderCatalog();
+          navigate("library");
+        }),
+      );
+    }
+    replace(
+      "intake-result",
+      ...intakeResults(result.impact, result.omitted, d),
+      links,
+    );
+    $("intake-status").textContent = "导入完成。";
+    await reload();
+  } catch (e) {
+    if (intakeDraft === d && n === d.sequence) {
+      $("intake-status").textContent = e.message;
+      replace(
+        "intake-result",
+        button("返回调整", () => editIntake(d)),
+      );
+    }
+  }
+}
+$("intake-open").onclick = () => {
+  clearIntake();
+  $("intake-dialog").showModal();
+};
+$("intake-dialog").addEventListener("close", clearIntake);
+$("intake-file").onchange = async () => {
+  const f = $("intake-file").files[0];
+  const d = {
+    routes: [],
+    selected: new Set(),
+    sequence: 0,
+    confirmation: null,
+  };
+  intakeDraft = d;
+  replace("intake-config");
+  replace("intake-result");
+  $("intake-status").textContent = "";
+  if (!f) return;
+  if (f.size > 2 * 1024 * 1024) {
+    $("intake-status").textContent = "超过 2 MiB，请改用本地 aionema-import。";
+    return;
+  }
+  try {
+    d.file = { name: f.name, data: await attachmentData(f) };
+    const info = await api("/api/intake/inspect", "POST", d.file);
+    if (intakeDraft !== d) return;
+    d.objects = new Map(info.items.map((i) => [i.key, i]));
+    d.keys = [...d.objects.keys()];
+    d.selected = new Set(d.keys);
+    drawIntake(d, info);
+  } catch (e) {
+    if (intakeDraft === d) $("intake-status").textContent = e.message;
+  }
+};
+
+function roomLabel(room) {
+  const s = room.scope;
+  return [
+    s.audience === "group" ? "群聊" : "私聊",
+    s.platform + " / " + s.account,
+    s.conversation,
+    s.topic,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function clearFinder() {
+  $("finder-query").value = "";
+  $("finder-count").textContent = "";
+  replace("finder-results");
+}
+function drawFinder() {
+  const q = $("finder-query").value.trim().toLocaleLowerCase();
+  const hit = (parts) =>
+    parts.some((v) =>
+      String(v || "")
+        .toLocaleLowerCase()
+        .includes(q),
+    );
+  const rooms = store.rooms.filter((r) => hit([roomLabel(r), r.id]));
+  const items = store.items.filter((i) =>
+    hit([i.label, i.detail, i.speaker, types[i.kind]]),
+  );
+  const results = $("finder-results");
+  results.replaceChildren();
+  const group = (title, list, show, action) => {
+    if (!list.length) return;
+    const section = el("section");
+    section.append(el("h3", title));
+    for (const item of list.slice(0, 12)) {
+      const [name, context] = show(item);
+      const b = button(
+        "",
+        async () => {
+          $("finder-dialog").close();
+          try {
+            await action(item);
+          } catch (e) {
+            status(e.message);
+          }
+        },
+        "find-result",
+      );
+      b.append(el("strong", name), el("small", context));
+      section.append(b);
+    }
+    results.append(section);
+  };
+  group(
+    "已授权会话",
+    rooms,
+    (r) => [
+      r.scope.conversation + (r.scope.topic ? " / " + r.scope.topic : ""),
+      roomLabel(r),
+    ],
+    async (r) => {
+      await switchRoom(r.id);
+      navigate("chat");
+      $("room-title").focus();
+    },
+  );
+  group(
+    "本会话资料",
+    items,
+    (i) => [i.label, types[i.kind] + " · " + i.detail],
+    async (i) => {
+      navigate("library");
+      await inspect(i.id);
+    },
+  );
+  $("finder-count").textContent =
+    rooms.length + items.length === 0
+      ? "没有匹配项。可以换一个词，或用平台账号查找会话。"
+      : rooms.length +
+        " 个会话 · " +
+        items.length +
+        " 条本会话资料" +
+        (rooms.length > 12 || items.length > 12
+          ? "。每类先显示 12 项，可继续输入缩小范围。"
+          : "");
+}
+function openFinder() {
+  if ($("workspace").hidden || document.querySelector("dialog[open]")) return;
+  clearFinder();
+  drawFinder();
+  $("finder-dialog").showModal();
+  $("finder-query").focus();
+}
+$("room-title").tabIndex = -1;
+$("finder-open").onclick = openFinder;
+$("finder-query").oninput = drawFinder;
+$("finder-dialog").addEventListener("close", clearFinder);
+$("finder-dialog").addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    $("finder-dialog").close();
+    return;
+  }
+  const buttons = [...$("finder-results").querySelectorAll("button")];
+  const i = buttons.indexOf(document.activeElement);
+  if (e.target === $("finder-query") && e.key === "Enter" && buttons.length) {
+    e.preventDefault();
+    buttons[0].click();
+    return;
+  }
+  if (!["ArrowUp", "ArrowDown"].includes(e.key) || !buttons.length) return;
+  e.preventDefault();
+  if (e.key === "ArrowUp" && i === 0) {
+    $("finder-query").focus();
+    return;
+  }
+  buttons[
+    e.key === "ArrowDown"
+      ? Math.min(i + 1, buttons.length - 1)
+      : Math.max(0, i - 1)
+  ].focus();
+});
+document.addEventListener("keydown", (e) => {
+  if (
+    (e.metaKey || e.ctrlKey) &&
+    e.key.toLowerCase() === "k" &&
+    !e.isComposing &&
+    !$("workspace").hidden
+  ) {
+    if (!document.querySelector("dialog[open]") || $("finder-dialog").open) {
+      e.preventDefault();
+      if ($("finder-dialog").open) $("finder-dialog").close();
+      else openFinder();
+    }
+  }
+});
+let sourceSequence = 0;
+function clearSources() {
+  sourceSequence++;
+  $("sources-scope").textContent = "";
+  replace("sources-list");
+}
+$("sources-dialog").addEventListener("close", clearSources);
+async function showSources(line) {
+  const room = store.rooms.find((r) => r.id === store.room);
+  if (!room) return;
+  clearSources();
+  const n = sourceSequence;
+  $("sources-scope").textContent = roomLabel(room);
+  replace("sources-list", el("p", "正在读取这次回复的决策记录…", "meta"));
+  $("sources-dialog").showModal();
+  try {
+    const data = await api(
+      "/api/rooms/" +
+        encodeURIComponent(room.id) +
+        "/reply-sources?event=" +
+        encodeURIComponent(line.event),
+    );
+    if (n !== sourceSequence || room.id !== store.room) return;
+    const rows = data.sources.map((s) => {
+      const row = el("div", undefined, "evidence");
+      row.append(
+        el("strong", s.message ? s.speaker : "旧档 · " + archiveKind(s.kind)),
+        el("p", s.text, "detail-text"),
+      );
+      if (s.message) {
+        row.append(
+          button(
+            "定位原消息",
+            () => {
+              $("sources-dialog").close();
+              navigate("chat");
+              const origin = [...$("timeline").children].find(
+                (v) =>
+                  v.dataset.event === s.event && v.dataset.side === "message",
+              );
+              if (origin) {
+                origin.focus({ preventScroll: true });
+                origin.scrollIntoView({ block: "center", behavior: "instant" });
+              }
+            },
+            "source-link",
+          ),
+        );
+      }
+      return row;
+    });
+    replace(
+      "sources-list",
+      ...(rows.length
+        ? rows
+        : [el("p", "这次回复没有可展示的本会话依据。", "meta")]),
+    );
+  } catch (e) {
+    if (n === sourceSequence)
+      replace("sources-list", el("p", e.message, "feedback"));
+  }
+}

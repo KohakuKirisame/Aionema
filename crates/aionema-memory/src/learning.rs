@@ -29,6 +29,7 @@ pub enum Basis {
     ThirdPartyClaim,
     Inference,
     ResearchEdit,
+    Inherited,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -73,6 +74,17 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn inherit(&mut self, item: Learned) -> Result<(), &'static str> {
+        if item.version != 1
+            || item.basis != Basis::Inherited
+            || item.evidence.is_empty()
+            || self.get(&item.scope, &item.id).is_some()
+        {
+            return Err("invalid or duplicate inherited projection");
+        }
+        self.versions.push(item);
+        Ok(())
+    }
     pub fn erase_derived(
         &mut self,
         scope: &Scope,
@@ -169,7 +181,8 @@ impl Library {
             return;
         }
         let existing = self.versions.iter().rev().find(|v| {
-            v.scope == *obs.scope
+            !v.id.starts_with("archive-")
+                && v.scope == *obs.scope
                 && v.kind == kind
                 && v.speaker == obs.speaker
                 && if kind == Kind::Sticker {

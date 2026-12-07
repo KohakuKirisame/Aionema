@@ -3,7 +3,9 @@
 mod dialogue;
 mod event;
 pub mod social;
-pub use aionema_memory::learning::{Hint, Kind as LearnedKind, Learned, MediaRef};
+pub use aionema_memory::learning::{
+    Basis as LearningBasis, Hint, Kind as LearnedKind, Learned, MediaRef,
+};
 pub mod provider;
 pub mod retrieval;
 pub mod store;
@@ -75,6 +77,8 @@ pub struct Subject {
     grants: Option<Vec<aionema_life::Grant>>,
     gate: Gate,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<(String, aionema_life::persona::Persona)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     retrieval: Option<retrieval::Controller>,
     memory: Memory,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -98,6 +102,7 @@ impl Subject {
             grants: None,
             bindings: vec![],
             social: social::Social::default(),
+            persona: None,
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
             retrieval: None,
@@ -189,7 +194,9 @@ impl Subject {
             };
         }
         let empty_ref = match &event.kind {
-            EventKind::ResearchRevision { .. } => return Err(Error::InvalidEvent),
+            EventKind::ResearchRevision { .. } | EventKind::Inherited { .. } => {
+                return Err(Error::InvalidEvent);
+            }
             EventKind::Statement { key, .. } => key.trim().is_empty(),
             EventKind::Question { key, .. } => key.as_ref().is_some_and(|s| s.trim().is_empty()),
             EventKind::Answer { question }
@@ -377,6 +384,10 @@ impl Subject {
             (Vec::new(), Vec::new())
         };
         Context {
+            persona: self
+                .persona
+                .as_ref()
+                .map(|(id, p)| p.view(&question.scope.audience, id)),
             knowledge,
             consolidated,
             chat,

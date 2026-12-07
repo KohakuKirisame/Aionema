@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{DialogueLine, EventKind, Learned, LearnedKind, MediaRef};
+use crate::{Receipt, Stage};
 use aionema_life::{Grant, Scope};
 use sha2::{Digest, Sha256};
 use std::io::Cursor;
@@ -73,7 +74,16 @@ pub(super) fn retire_media(tx: &Transaction<'_>, state: &Snapshot, id: &str) -> 
             && matches!(&other.kind,EventKind::Message{media:Some(m),..} if m.digest==media.digest)
             && !state.subject.withdrawn(&other.id)
     });
-    if !used {
+    let inherited = state
+        .subject
+        .library
+        .all(&event.scope)
+        .into_iter()
+        .any(|v| {
+            v.basis == aionema_memory::learning::Basis::Inherited
+                && v.media.as_ref().is_some_and(|m| m.digest == media.digest)
+        });
+    if !used && !inherited {
         tx.execute(
             "DELETE FROM chat_media WHERE scope=?1 AND digest=?2",
             params![serde_json::to_string(&event.scope)?, media.digest],
@@ -82,6 +92,15 @@ pub(super) fn retire_media(tx: &Transaction<'_>, state: &Snapshot, id: &str) -> 
     Ok(())
 }
 
+/// A current, same-room view of one source present in a delivered reply's recorded decision.
+#[derive(serde::Serialize)]
+pub struct ReplySource {
+    pub event: String,
+    pub kind: String,
+    pub speaker: String,
+    pub text: String,
+    pub message: bool,
+}
 impl Snapshot {
     pub fn queued_action(&self, id: &str) -> Option<&crate::Action> {
         self.subject.outbox.get(id).map(|q| &q.action)
@@ -98,6 +117,67 @@ impl Snapshot {
     }
     pub fn dialogue(&self, scope: &Scope) -> Vec<DialogueLine> {
         self.subject.dialogue_history(scope, None)
+    }
+    pub fn reply_sources(&self, scope: &Scope, question: &str) -> Option<Vec<ReplySource>> {
+        let subject = &self.subject;
+        subject.grant(scope)?;
+        if !subject
+            .event(question)
+            .is_some_and(|e| e.scope == *scope && matches!(e.kind, EventKind::Message { .. }))
+        {
+            return None;
+        }
+        let hidden: std::collections::BTreeSet<_> = subject
+            .events
+            .values()
+            .filter(|e| e.scope == *scope)
+            .filter_map(|e| {
+                if let EventKind::Withdraw { question } = &e.kind {
+                    Some(question.as_str())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if hidden.contains(question) {
+            return None;
+        }
+        let trace = subject.trace();
+        let receipt = trace.iter().rposition(|r| {
+            r.event == question && matches!(r.stage, Stage::Receipt(Receipt::Delivered(_)))
+        })?;
+        let decision = trace[..receipt].iter().rev().find(|r| {
+            r.event == question
+                && matches!(&r.stage,Stage::Decision{choice,..} if choice.message().is_some())
+        })?;
+        let mut sources = vec![];
+        let mut displayed = std::collections::BTreeSet::new();
+        for id in &decision.evidence {
+            let Some(e) = subject
+                .event(id)
+                .filter(|e| e.scope == *scope && !hidden.contains(e.id.as_str()))
+            else {
+                continue;
+            };
+            if !displayed.insert(id) {
+                continue;
+            }
+            let (kind, display, message) = match &e.kind {
+                EventKind::Message { display, .. } => ("message", display.as_str(), true),
+                EventKind::Inherited { category, .. } => {
+                    (category.as_str(), e.speaker.as_str(), false)
+                }
+                _ => continue,
+            };
+            sources.push(ReplySource {
+                event: id.clone(),
+                speaker: display.into(),
+                kind: kind.into(),
+                text: e.text.clone(),
+                message,
+            });
+        }
+        Some(sources)
     }
     pub fn catalog(&self, scope: &Scope) -> Vec<Learned> {
         let mut rows: Vec<_> = self.subject.learned(scope).into_iter().cloned().collect();

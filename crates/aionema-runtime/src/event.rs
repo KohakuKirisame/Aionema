@@ -30,6 +30,10 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EventKind {
+    Inherited {
+        category: String,
+        parents: Vec<String>,
+    },
     ResearchRevision {
         item: String,
         experiment: String,
@@ -105,6 +109,8 @@ pub struct ChatView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<aionema_life::persona::PersonaView>,
     #[serde(
         default,
         skip_deserializing,
@@ -127,6 +133,11 @@ pub struct Context {
 impl Context {
     pub fn evidence(&self) -> Vec<String> {
         let mut ids = vec![self.question.id.clone()];
+        if let Some(persona) = &self.persona {
+            if !persona.evidence.is_empty() {
+                ids.push(persona.evidence.clone());
+            }
+        }
         ids.extend(self.fact.iter().map(|f| f.event.clone()));
         ids.extend(self.related.iter().map(|e| e.id.clone()));
         for id in self.dispositions.iter().flat_map(|t| &t.evidence) {
@@ -294,6 +305,7 @@ pub enum Stage {
     Cancelled,
     Dispatching,
     Observed,
+    Imported,
     Nominated,
     Gated,
     Expired,

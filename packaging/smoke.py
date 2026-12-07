@@ -1,6 +1,7 @@
 """Verify extracted native packages or an isolated Compose deployment through the real console."""
 
 import argparse
+import base64
 import http.cookiejar
 import hashlib
 import json
@@ -15,6 +16,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 import uuid
 import zipfile
 
@@ -60,6 +62,36 @@ class Console:
         self.call("/api/profiles/active", {"room": room, "name": None, "version": 3})
         assert self.call(path)["binding"]["target"] is None
 
+    def verify_import(self, state, seed):
+        room = state["rooms"][0]
+        path = f"/api/rooms/{room['id']}"
+        if seed:
+            source = {"type": "maibot.jargon.export", "version": 2, "count": 1, "jargons": [
+                {"content": "tidemark", "meaning": "the observation bell", "is_complete": True, "is_jargon": True}]}
+            upload = {"name": "slang.json", "data": base64.b64encode(json.dumps(source).encode()).decode()}
+            inspection = self.call("/api/intake/inspect", upload)
+            origin, = inspection["origins"]
+            assert inspection["source"]["format"] == source["type"]
+            body = {"file": upload, "mapping": {"life": state["life"], "namespace": "release-observatory",
+                    "routes": {origin: {"source_audience": "group", "to": room["scope"]}}}}
+            review = self.call("/api/intake/preview", body)
+            assert review["review"]["isolated_replay"]
+            assert review["review"]["impact"]["results"][0]["decision"] == "add"
+            assert all(i["basis"] != "inherited" for i in self.call(path+"/catalog")["items"])
+            commit = {**body,"receipt":review["review"]["impact"]["receipt"],"ticket":review["ticket"]}
+            assert not self.call("/api/intake/apply", commit)["impact"]["replayed"]
+            assert self.call("/api/intake/apply", commit)["impact"]["replayed"]
+        item, = [v for v in self.call(path+"/catalog")["items"] if v["basis"] == "inherited" and v["label"] == "tidemark"]
+        detail = self.call(path+"/catalog/"+item["id"])
+        assert detail["archives"][0]["namespace"] == "release-observatory"
+        assert detail["archives"][0]["archive_sha256"]
+        if seed:
+            result = self.call(path+"/messages", {"id":"release-archive","text":"What does tidemark mean?"})
+            assert "According to the imported record" in str(result["messages"])
+            assert "the observation bell" in str(result["messages"])
+            proof = self.call(path+"/reply-sources?"+urllib.parse.urlencode({"event":result["messages"][-1]["event"]}))
+            assert any(r["kind"] == "jargon" and r["text"] == "the observation bell" for r in proof["sources"])
+
     def ready(self):
         for _ in range(120):
             try:
@@ -90,6 +122,7 @@ class Console:
         assert any(row["kind"] == "jargon" and row["detail"] == "a night walk" for row in items)
         if seed:
             self.verify_binding(room)
+        self.verify_import(state, seed)
         return state["life"]
 
 
@@ -158,6 +191,8 @@ def native(package):
         assert (folder / "THIRD-PARTY-NOTICES.txt").stat().st_size > 10000
         exe = folder / ("aionema.exe" if os.name == "nt" else "aionema")
         society = folder / ("aionema-society.exe" if os.name == "nt" else "aionema-society")
+        importer = folder / ("aionema-import.exe" if os.name == "nt" else "aionema-import")
+        assert "aionema-import plan" in subprocess.check_output([importer, "--help"], text=True)
         check_society([str(society)], str(folder / "examples" / "recall-policy.wasm"))
         port = free_port()
         env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")

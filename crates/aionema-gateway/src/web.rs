@@ -2,6 +2,7 @@
 
 use super::*;
 mod binding;
+mod intake;
 mod platforms;
 mod reflection;
 mod research;
@@ -54,6 +55,16 @@ impl App {
 impl IntoResponse for HostError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
+            Self::Intake(aionema_migration::Error::Store(StoreError::Stale)) => {
+                (StatusCode::CONFLICT, "导入结果已改变，请重新预览。".into())
+            }
+            Self::Intake(aionema_migration::Error::Invalid(reason)) => {
+                (StatusCode::BAD_REQUEST, reason.into())
+            }
+            Self::Intake(_) => (
+                StatusCode::BAD_REQUEST,
+                "无法读取文件或完成隔离回放。".into(),
+            ),
             Self::Platform => (StatusCode::BAD_GATEWAY, "平台服务暂时不可用。".into()),
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
@@ -322,6 +333,26 @@ async fn conversation(
     })
     .await
 }
+#[derive(Deserialize)]
+struct SourceQuery {
+    event: String,
+}
+async fn reply_sources(
+    State(app): State<App>,
+    Route(room): Route<String>,
+    Query(q): Query<SourceQuery>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let scope = resolve(&ledger, &room)?;
+        let rows = ledger
+            .snapshot()?
+            .reply_sources(&scope, &q.event)
+            .ok_or(HostError::NotFound)?;
+        Ok(Json(json!({"sources":rows})))
+    })
+    .await
+}
 #[derive(Deserialize, Default)]
 struct Filter {
     q: Option<String>,
@@ -363,8 +394,16 @@ async fn detail(
             .iter()
             .filter_map(|id| snap.event(id).filter(|e| e.scope == scope))
             .collect();
+        let mut archives = vec![];
+        for e in &evidence {
+            if matches!(e.kind, aionema_runtime::EventKind::Inherited { .. }) {
+                if let Some(record) = ledger.archive_record(&scope, &e.id)? {
+                    archives.push(record);
+                }
+            }
+        }
         Ok(Json(
-            json!({"current":last,"versions":versions,"evidence":evidence}),
+            json!({"current":last,"versions":versions,"evidence":evidence,"archives":archives}),
         ))
     })
     .await
@@ -698,12 +737,14 @@ pub fn router(app: App) -> Router {
         .route("/api/lifecycle", post(change_life))
         .route("/api/rooms", post(add_room))
         .route("/api/rooms/{room}/messages", get(conversation).post(send))
+        .route("/api/rooms/{room}/reply-sources", get(reply_sources))
         .route("/api/rooms/{room}/catalog", get(catalog))
         .route("/api/rooms/{room}/catalog/{id}", get(detail))
         .route("/api/rooms/{room}/media/{digest}", get(media))
         .route("/api/profiles", post(save_profile))
         .route("/api/profiles/active", post(select_profile))
         .merge(binding::routes())
+        .merge(intake::routes())
         .merge(reflection::routes())
         .merge(social::routes())
         .merge(research::routes())

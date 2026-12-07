@@ -1,0 +1,127 @@
+//! Command-line intake uses local files, a private SQLite staging copy and a review receipt.
+use aionema_life::{BirthProfile, Scope};
+use aionema_migration::{
+    Error, Result, export_personality, inspect_file,
+    transfer::{self, Mapping},
+};
+use aionema_runtime::{Clock, Gate, store::Ledger};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::io::{BufWriter, Read, Write};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const HELP: &str = "aionema-import inspect FILE [--details]\naionema-import init NEW_LEDGER BIRTH.json\naionema-import scopes LEDGER\naionema-import plan LEDGER FILE MAPPING.json\naionema-import apply LEDGER FILE MAPPING.json RECEIPT\naionema-import list LEDGER SCOPE.json\naionema-import record LEDGER SCOPE.json EVENT\naionema-import export-persona LEDGER SCOPE.json EVENT";
+struct Now;
+impl Clock for Now {
+    fn now(&self) -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64
+    }
+}
+fn read_json<T: DeserializeOwned>(path: &str) -> Result<T> {
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > 4 * 1024 * 1024 {
+        return Err(Error::Invalid("mapping or profile exceeds 4 MiB"));
+    }
+    let mut buffer = vec![];
+    file.take(4 * 1024 * 1024 + 1).read_to_end(&mut buffer)?;
+    if buffer.len() > 4 * 1024 * 1024 {
+        return Err(Error::Invalid("mapping or profile exceeds 4 MiB"));
+    }
+    Ok(serde_json::from_slice(&buffer)?)
+}
+fn run(a: &[String]) -> Result<Value> {
+    let v = a.iter().map(String::as_str).collect::<Vec<_>>();
+    match v.as_slice() {
+        ["inspect", path] => Ok(inspect_file(Path::new(path))?.report(false)),
+        ["inspect", path, "--details"] => Ok(inspect_file(Path::new(path))?.report(true)),
+        ["init", path, profile] => {
+            let path = Path::new(path);
+            let dir = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let birth: BirthProfile = read_json(profile)?;
+            let tmp = tempfile::NamedTempFile::new_in(dir)?;
+            let db = Ledger::create(tmp.path(), birth, &Now, Gate::Relevant)?;
+            let s = db.snapshot()?;
+            drop(db);
+            tmp.as_file().sync_all()?;
+            tmp.persist_noclobber(path).map_err(|e| e.error)?;
+            Ok(json!({"life":s.birth().life_id,"lifecycle":s.lifecycle(),"grants":s.grants()}))
+        }
+        ["scopes", path] => {
+            let db = Ledger::open_read_only(path)?;
+            let s = db.snapshot()?;
+            Ok(
+                json!({"life":s.birth().life_id,"lifecycle":s.lifecycle(),"grants":s.grants(),"origin":db.import_lineage()?}),
+            )
+        }
+        ["plan", db, file, mapping] => {
+            let src = inspect_file(Path::new(file))?;
+            let map: Mapping = read_json(mapping)?;
+            Ok(serde_json::to_value(transfer::review(
+                Path::new(db),
+                &src,
+                &map,
+                &Now,
+            )?)?)
+        }
+        ["apply", db, file, mapping, receipt] => {
+            let src = inspect_file(Path::new(file))?;
+            let map: Mapping = read_json(mapping)?;
+            Ok(serde_json::to_value(transfer::apply(
+                Path::new(db),
+                &src,
+                &map,
+                receipt,
+                &Now,
+            )?)?)
+        }
+        ["list", db, scope] => {
+            let db = Ledger::open_read_only(db)?;
+            let scope: Scope = read_json(scope)?;
+            Ok(json!({"events":db.archived_events(&scope)?}))
+        }
+        [cmd @ ("record" | "export-persona"), db, scope, event] => {
+            let db = Ledger::open_read_only(db)?;
+            let scope: Scope = read_json(scope)?;
+            let stored = db
+                .archive_record(&scope, event)?
+                .ok_or(Error::Invalid("source record absent in this scope"))?;
+            if *cmd == "record" {
+                Ok(serde_json::to_value(stored)?)
+            } else {
+                Ok(export_personality(
+                    stored
+                        .material
+                        .persona
+                        .as_ref()
+                        .ok_or(Error::Invalid("this record is not a persona"))?,
+                ))
+            }
+        }
+        _ => Err(Error::Invalid(HELP)),
+    }
+}
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.is_empty() || matches!(args[0].as_str(), "--help" | "-h") {
+        println!("{HELP}");
+        return;
+    }
+    let result = run(&args).and_then(|v| {
+        let mut out = BufWriter::new(std::io::stdout().lock());
+        serde_json::to_writer_pretty(&mut out, &v)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        Ok(())
+    });
+    if let Err(e) = result {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}

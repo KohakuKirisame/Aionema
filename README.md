@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.5 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.6 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.6) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -40,6 +40,10 @@ Change a phrase, a sticker or a memory on a checkpoint branch and inspect the ne
 **换模型，延续对话。** 选一条承诺或一句黑话，让两个模型在同一检查点回答，再为当前会话选用其中一个。回到先前的模型，刚刚发生的聊天也保留在 Aster 的经历里。[模型切换指南](docs/guides/providers.zh-CN.md#switch-model)
 
 **Keep the conversation when the model changes.** Compare two services on the same promise or expression, then choose which one answers the room. Restoring an earlier binding preserves the messages Aster has received and sent. [Compare and switch](docs/guides/providers.en.md#switch-model)
+
+**从旧档找到一句话的来历。** 将 MaiBot 旧档里的黑话映射到会话，预览后写入。再问 Aster 这句话的意思，点击「查看回答依据」即可追溯来源。[旧档导入](docs/guides/import.zh-CN.md)
+
+**Follow an old phrase back to its source.** Map an archived entry to a room, review the result and ask Aster about it. Open the sources beside the reply to see the record that was available for that decision. [Archive import](docs/guides/import.en.md)
 
 ## 星空下的约定 · A promise under the stars
 
@@ -109,7 +113,7 @@ Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to t
 
 **研究预览 · Research preview.** 默认回放使用合成事件、固定模型选择和模拟发送器。The default replay runs locally with synthetic events, fixed model choices and a simulated sender.
 
-真实群聊试点与可选的主体导入分别验收。Live group pilots and optional MaiBot agent import have separate release gates.
+QQ 与 Telegram 的实群试点仍待指定。Live QQ and Telegram pilots await a designated test room.
 
 [文档 · Docs](docs/README.md) · [源码 · Source](crates) · [反馈 · Issues](https://github.com/KohakuKirisame/Aionema/issues)
 

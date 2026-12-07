@@ -127,6 +127,7 @@ impl StudyModel for Backend {
             })
             .collect();
         let turn = Context {
+            persona: None,
             question: Event {
                 version: EVENT_VERSION,
                 id: "shadow".into(),

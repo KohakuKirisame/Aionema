@@ -1085,3 +1085,233 @@ dialog::backdrop {
 .binding-payload small {
   overflow-wrap: anywhere;
 }
+
+#intake-config fieldset {
+  margin: 0.9rem 0;
+  min-width: 0;
+}
+#intake-dialog legend,
+#intake-result,
+#intake-config summary {
+  overflow-wrap: anywhere;
+}
+#intake-config label {
+  display: grid;
+  gap: 0.3rem;
+  margin-block: 0.45rem;
+}
+#intake-config select,
+#intake-config input,
+#intake-file {
+  max-width: 100%;
+}
+#intake-config .intake-checks label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+}
+.intake-checks {
+  max-height: 15rem;
+  overflow: auto;
+}
+#intake-config details {
+  margin: 0.85rem 0;
+}
+
+.mobile-library {
+  display: none;
+}
+.source-link {
+  background: transparent;
+  color: var(--action);
+  min-height: 36px;
+  border: 0;
+  padding: 4px 0;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.msg:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.catalog-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+}
+.type-filter {
+  min-height: 40px;
+  background: transparent;
+}
+.type-filter[aria-pressed="true"] {
+  background: var(--sky);
+  border-color: var(--sky);
+  color: white;
+}
+@media (min-width: 801px) {
+  #kind {
+    display: none;
+  }
+}
+#finder-dialog,
+#sources-dialog,
+#intake-dialog {
+  width: min(660px, calc(100vw - 24px));
+  max-height: 88svh;
+}
+#finder-query {
+  width: 100%;
+}
+#finder-count {
+  margin: 10px 0 12px;
+  min-height: 1.5em;
+}
+#finder-results section + section {
+  margin-top: 20px;
+}
+#finder-results h3 {
+  margin: 6px 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.find-result {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.find-result small {
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+#intake-config {
+  display: grid;
+  gap: 8px;
+}
+#intake-config h3 {
+  margin-bottom: 0;
+}
+#intake-config fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr);
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 6px 12px 12px;
+}
+#intake-config fieldset legend {
+  font-weight: 650;
+  color: var(--ink);
+}
+#intake-config fieldset select {
+  width: 100%;
+}
+#intake-config .intake-checks label {
+  min-height: 42px;
+  align-items: center;
+}
+#intake-file {
+  width: 100%;
+  padding: 12px;
+  background: var(--paper);
+  border: 1px dashed var(--muted);
+  border-radius: 8px;
+}
+#intake-result summary,
+#intake-config summary {
+  cursor: pointer;
+  min-height: 40px;
+}
+@media (max-width: 800px) {
+  .catalog-types {
+    display: none;
+  }
+  .mobile-library {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: 44px;
+    margin-top: 10px;
+    color: var(--action);
+  }
+  .source-link {
+    min-height: 44px;
+  }
+  .section-head .rowhead {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 570px) {
+  .toolbar-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+  }
+  .toolbar-actions select {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+  .toolbar-actions button {
+    padding-inline: 9px;
+  }
+  #intake-config fieldset {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  #library .section-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  #library .section-head .rowhead {
+    gap: 6px;
+  }
+  #intake-config .primary,
+  #intake-result .primary {
+    width: 100%;
+  }
+}
+
+.intake-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+#intake-title:focus {
+  outline: none;
+}
+#intake-result details[open] {
+  background: var(--paper);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+#intake-result details[open] summary {
+  min-height: 32px;
+}
+@media (max-width: 570px) {
+  .intake-actions {
+    flex-direction: column-reverse;
+  }
+  .intake-actions button {
+    min-height: 44px;
+  }
+}

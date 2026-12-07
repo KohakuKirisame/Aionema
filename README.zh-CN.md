@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.5 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.6 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.6) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -59,6 +59,10 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 
 南站把一个夜班用语告诉北站。下次有人问起，北站可以引用自己实际听到的那条消息。两位观察者各有账本、会话权限和每日预算。科研工具可以重放一个月的合成值班记录，逐次比较固定策略与学习策略使用了哪些证据。[复现实验](docs/guides/research.zh-CN.md#two-observers)
 
+## 把旧档带进下一段对话
+
+夜班群留下了一句黑话。管理员从 MaiBot 旧档选出这条资料，核对它将进入哪个会话，再确认写入。下次问 Aster「潮灯是什么意思」，回答旁就能查到它用了哪条旧档。按 Ctrl／⌘ K 可以找会话或当前会话的资料。[导入指南](docs/guides/import.zh-CN.md)
+
 ## 体验研究预览
 
 **聊天机器人用户**可以先旁观合成群聊，再为 Aster 保存一份能重新打开的记忆。[进入聊天机器人用户指南](docs/guides/chat.zh-CN.md)
@@ -67,7 +71,7 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 
 **用自己的模型遇见 Aster。** 同一段群聊可以交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管的 OpenAI 兼容服务。让两个服务在同一检查点回答，再切换当前会话。回退模型后，新收到和已送达的消息都能继续查阅。[选择与比较模型服务](docs/guides/providers.zh-CN.md#switch-model)
 
-默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。真实群聊试点与可选的 MaiBot 主体导入分别验收。
+默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。QQ 与 Telegram 的实群试点仍待指定。
 
 [文档](docs/README.md) · [源码](crates) · [反馈问题](https://github.com/KohakuKirisame/Aionema/issues)
 

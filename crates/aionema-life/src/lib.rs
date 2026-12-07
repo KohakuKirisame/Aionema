@@ -2,6 +2,7 @@
 
 pub mod character;
 pub mod motivation;
+pub mod persona;
 pub mod social;
 
 use serde::{Deserialize, Serialize};

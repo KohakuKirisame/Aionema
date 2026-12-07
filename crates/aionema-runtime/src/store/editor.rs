@@ -155,6 +155,27 @@ fn branch_item(
     Ok((item, version))
 }
 
+pub(super) fn importable(
+    tx: &Transaction<'_>,
+    state: &Snapshot,
+    who: &EditorIdentity,
+    scope: &Scope,
+    at: i64,
+) -> Result<()> {
+    if let Some(branch) = binding(tx, who, scope)? {
+        match study::branch_spec(tx, &branch, state, at) {
+            Ok(_) => {
+                return Err(denied(
+                    "close this room's research session before importing mainline material",
+                ));
+            }
+            Err(StoreError::Research(_) | StoreError::Inactive) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 impl Ledger {
     pub fn enable_editor(
         &mut self,

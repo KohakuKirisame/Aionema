@@ -1,1 +1,235 @@
-//! Metempsychosis · Optional import of MaiBot profile and memory files with source provenance.
+//! Read-only adapters for offline source files. Parsing never contacts a model, platform or legacy host.
+mod backup;
+mod bundle;
+mod canonical;
+mod exchange;
+mod portable_zip;
+mod semantic;
+pub mod transfer;
+
+use aionema_life::Audience;
+use aionema_memory::{
+    archive::{Material, Status},
+    learning::Kind,
+};
+pub use aionema_runtime::store::archive::sha;
+pub use exchange::export_personality;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Read};
+use std::path::Path;
+
+pub const REFERENCE: &str = "MaiBot v1.4.9 (8bcdd666dc6e490b41cadf0dd31532882bdea623)";
+pub const MAX_INPUT: u64 = 1_077_936_128;
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("I/O: {0}")]
+    Io(#[from] io::Error),
+    #[error("invalid JSON at line {line}, column {column}")]
+    Json { line: usize, column: usize },
+    #[error("unsupported or invalid ZIP container")]
+    Zip,
+    #[error(transparent)]
+    Store(#[from] aionema_runtime::store::StoreError),
+    #[error("staging database: {0}")]
+    Sql(#[from] rusqlite::Error),
+}
+impl From<serde_json::Error> for Error {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json {
+            line: e.line(),
+            column: e.column(),
+        }
+    }
+}
+impl From<zip::result::ZipError> for Error {
+    fn from(_: zip::result::ZipError) -> Self {
+        Self::Zip
+    }
+}
+pub type Result<T> = std::result::Result<T, Error>;
+pub(crate) fn bad(message: &'static str) -> Error {
+    Error::Invalid(message)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, Serialize)]
+pub struct Origin {
+    pub key: String,
+    pub audience: Option<Audience>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Entry {
+    pub item: Material,
+    pub origins: Vec<Origin>,
+    pub unresolved: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Note {
+    pub code: String,
+    pub subject: String,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct Source {
+    pub sha256: String,
+    pub format: String,
+    pub version: u64,
+    pub level: Option<String>,
+    pub manifest: Value,
+    pub components: Vec<String>,
+    pub notes: Vec<Note>,
+}
+#[derive(Clone, Debug)]
+pub struct Intake {
+    pub source: Source,
+    pub entries: Vec<Entry>,
+    pub images: BTreeMap<String, Vec<u8>>,
+}
+impl Intake {
+    fn new(hash: String, format: &str, version: u64) -> Self {
+        Self {
+            source: Source {
+                sha256: hash,
+                format: format.into(),
+                version,
+                level: None,
+                manifest: Value::Null,
+                components: vec![],
+                notes: vec![],
+            },
+            entries: vec![],
+            images: BTreeMap::new(),
+        }
+    }
+    fn note(&mut self, code: &str, subject: &str) {
+        self.source.notes.push(Note {
+            code: code.into(),
+            subject: subject.into(),
+        });
+    }
+    pub fn report(&self, details: bool) -> Value {
+        let mut categories = BTreeMap::<&str, usize>::new();
+        let mut origins = BTreeSet::new();
+        let objects:Vec<_>=self.entries.iter().map(|e|{
+            *categories.entry(&e.item.category).or_default()+=1;
+            for origin in &e.origins{origins.insert(origin.key.as_str());}
+            let mut row=json!({"key":e.item.key,"category":e.item.category,"status":e.item.status,"origins":e.origins,"parents":e.item.parents,"unresolved":e.unresolved});
+            if details{row["material"]=json!(e.item);}
+            row
+        }).collect();
+        json!({"reference":REFERENCE,"source":self.source,"counts":categories,"origins":origins,"objects":objects})
+    }
+}
+fn key(kind: &str, id: &str) -> String {
+    format!("{kind}/{id}")
+}
+fn composite(kind: &str, values: &[&str]) -> String {
+    key(
+        kind,
+        &serde_json::to_string(values).expect("serializable source key"),
+    )
+}
+fn material(
+    key: String,
+    category: &str,
+    title: &str,
+    text: &str,
+    projection: Option<Kind>,
+) -> Material {
+    Material {
+        key,
+        category: category.into(),
+        title: title.into(),
+        text: text.into(),
+        projection,
+        status: Status::Active,
+        source_time_ms: None,
+        actor: None,
+        parents: vec![],
+        metadata: Value::Null,
+        image: None,
+        persona: None,
+    }
+}
+fn entry(item: Material, origins: Vec<Origin>) -> Entry {
+    Entry {
+        item,
+        origins,
+        unresolved: vec![],
+    }
+}
+fn unspecified(hash: &str) -> Origin {
+    Origin {
+        key: format!("unscoped/{hash}"),
+        audience: None,
+    }
+}
+fn read_bounded(input: impl Read, limit: u64) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    input.take(limit + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > limit {
+        return Err(bad("input exceeds its configured byte limit"));
+    }
+    Ok(out)
+}
+pub fn inspect_file(path: &Path) -> Result<Intake> {
+    if !path.is_file() {
+        return Err(bad("expected a regular source file"));
+    }
+    let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > MAX_INPUT {
+        return Err(bad("source exceeds archive limit"));
+    }
+    inspect(
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("source"),
+        &read_bounded(file, MAX_INPUT)?,
+    )
+}
+/// Operator-console upload limits also account for bundles nested inside a WebUI archive.
+pub fn inspect_upload(name: &str, bytes: &[u8]) -> Result<Intake> {
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err(bad("browser upload exceeds 2 MiB; use the local importer"));
+    }
+    if bytes.starts_with(b"PK") {
+        let mut archive = portable_zip::Archive::open(bytes)?;
+        let mut total: u64 = archive.members.values().sum();
+        let limit = 16 * 1024 * 1024;
+        if total > limit {
+            return Err(bad(
+                "expanded archive exceeds browser limit; use the local importer",
+            ));
+        }
+        for (member, size) in archive.members.clone() {
+            if member.starts_with("data/") && member.ends_with(".amembundle") {
+                let nested_bytes = archive.read(&member, size)?;
+                let nested = portable_zip::Archive::open(&nested_bytes)?;
+                total += nested.members.values().sum::<u64>();
+                if total > limit {
+                    return Err(bad(
+                        "expanded components exceed browser limit; use the local importer",
+                    ));
+                }
+            }
+        }
+    }
+    let intake = inspect(name, bytes)?;
+    if intake.entries.len() > 2000 {
+        return Err(bad("more than 2000 objects; use the local importer"));
+    }
+    Ok(intake)
+}
+pub fn inspect(name: &str, bytes: &[u8]) -> Result<Intake> {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_INPUT {
+        return Err(bad("invalid source size"));
+    }
+    let hash = sha(bytes);
+    if bytes.starts_with(b"PK") {
+        return bundle::scan(bytes, hash);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| bad("source text must be UTF-8"))?;
+    exchange::scan(name, text, hash)
+}

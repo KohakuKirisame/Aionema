@@ -6,7 +6,7 @@ use aionema_life::Scope;
 use aionema_life::character::TraitKey;
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
-    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 8 {
+    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 9 {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -42,13 +42,16 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if version <= 5 {
         super::reflection::migrate(&tx)?;
-    } else if version > 8 {
+    } else if version > 9 {
         return Err(StoreError::Format);
     }
     if version <= 7 {
         super::binding::migrate(&tx)?;
     }
-    tx.pragma_update(None, "user_version", 8)?;
+    if version <= 8 {
+        super::archive::migrate(&tx)?;
+    }
+    tx.pragma_update(None, "user_version", 9)?;
     tx.commit()?;
     Ok(())
 }
@@ -320,7 +323,8 @@ impl Ledger {
                                 .current(&e.scope, key)
                                 .is_some_and(|f| f.event == e.id),
                             crate::EventKind::Message { .. } => !state.subject.withdrawn(id),
-                            crate::EventKind::ResearchRevision { .. } => true,
+                            crate::EventKind::ResearchRevision { .. }
+                            | crate::EventKind::Inherited { .. } => true,
                             _ => false,
                         }
                 });
@@ -532,6 +536,6 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 8);
+        assert_eq!(v, 9);
     }
 }

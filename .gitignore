@@ -72,3 +72,14 @@
 !/crates/aionema-gateway/tests/bindings/
 !/crates/aionema-gateway/tests/bindings/mod.rs
 !/assets/screens/model-switch.png
+
+!/crates/aionema-migration/tests/
+!/crates/aionema-migration/tests/file_import.rs
+!/crates/aionema-migration/tests/fixtures/
+!/crates/aionema-migration/tests/fixtures/knowledge.amembundle
+!/crates/aionema-migration/tests/fixtures/full.amembundle
+!/crates/aionema-migration/tests/fixtures/with-image.amembundle
+
+!/assets/screens/import-review.png
+!/docs/guides/import.en.md
+!/docs/guides/import.zh-CN.md

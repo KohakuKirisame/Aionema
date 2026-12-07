@@ -208,7 +208,9 @@ impl Attention {
                 }
                 return Ok(true);
             }
-            EventKind::Statement { .. } | EventKind::ResearchRevision { .. } => return Ok(true),
+            EventKind::Statement { .. }
+            | EventKind::ResearchRevision { .. }
+            | EventKind::Inherited { .. } => return Ok(true),
             EventKind::Question {
                 addressed,
                 key,
@@ -474,6 +476,11 @@ impl Attention {
         }
         let mut stmt =
             tx.prepare("SELECT scope,SUM(length(data)) FROM chat_media GROUP BY scope")?;
+        for entry in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (scope, bytes) = entry?;
+            self.charge_bytes(&serde_json::from_str(&scope)?, bytes as u64)?;
+        }
+        let mut stmt=tx.prepare("SELECT scope,SUM(length(CAST(record AS BLOB))) FROM archive_objects WHERE record IS NOT NULL GROUP BY scope")?;
         for entry in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
             let (scope, bytes) = entry?;
             self.charge_bytes(&serde_json::from_str(&scope)?, bytes as u64)?;

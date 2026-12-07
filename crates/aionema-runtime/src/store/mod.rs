@@ -1,6 +1,7 @@
 //! Single-host SQLite ledger. Each database is authoritative for one native life.
 
 pub mod activity;
+pub mod archive;
 pub mod attention;
 pub mod binding;
 pub mod chat;
@@ -195,12 +196,25 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=8).contains(&version) {
+        if application != APPLICATION || !(1..=9).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
     }
 
+    /// Inspect a native ledger without creating files, migrating its schema or advancing its clock.
+    pub fn open_read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        let application: i32 =
+            connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if application != APPLICATION || !(1..=9).contains(&version) {
+            return Err(StoreError::Format);
+        }
+        connection.pragma_update(None, "query_only", true)?;
+        Ok(Self { connection })
+    }
     fn configure(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(Duration::from_secs(5))?;
         let mode: String = connection.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;

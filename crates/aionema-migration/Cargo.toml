@@ -7,3 +7,17 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[dependencies]
+aionema-life.workspace = true
+aionema-memory.workspace = true
+aionema-runtime.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+thiserror.workspace = true
+zip = { version = "=7.3.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+toml = { version = "=0.9.8", default-features = false, features = ["std", "serde", "parse"] }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled","backup"] }
+tempfile = "3"

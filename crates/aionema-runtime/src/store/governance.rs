@@ -53,6 +53,9 @@ fn dependencies(subject: &mut Subject, id: &str) -> (BTreeSet<String>, BTreeSet<
         }
         for event in subject.events.values() {
             let refers = match &event.kind {
+                EventKind::Inherited { parents, .. } => {
+                    parents.iter().any(|id| tainted.contains(id))
+                }
                 EventKind::Message {
                     reply_to: Some(link),
                     ..
@@ -137,7 +140,7 @@ fn purge_checkpoints(tx: &Transaction<'_>, roots: &BTreeSet<String>) -> Result<u
     Ok(affected.len())
 }
 
-fn erase_in(
+pub(super) fn erase_in(
     tx: &Transaction<'_>,
     s: &mut Snapshot,
     expected: LifeId,
@@ -181,6 +184,13 @@ fn erase_in(
         .extracts
         .retain(|v| !tainted.iter().any(|id| v.depends_on(id)));
     s.subject.social.erase(&tainted);
+    if s.subject
+        .persona
+        .as_ref()
+        .is_some_and(|(source, _)| tainted.contains(source))
+    {
+        s.subject.persona = None;
+    }
     for sc in &affected_scopes {
         s.subject.character.erase(sc, &tainted);
         s.subject.motivation.erase(sc, &tainted);
@@ -207,6 +217,7 @@ fn erase_in(
             params![fingerprint(event_scope, key)?, at],
         )?;
         tx.execute("DELETE FROM platform_ingress WHERE event=?1", [key])?;
+        super::archive::forget(tx, key)?;
         r.removed_observations += usize::from(s.subject.events.remove(key).is_some());
     }
     for sc in &affected_scopes {

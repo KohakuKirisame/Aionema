@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
   AIONEMA_BUILD_REVISION: ${{ github.sha }}
-  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.5/aionema-0.1.0-alpha.5-source.tar.gz
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.6/aionema-0.1.0-alpha.6-source.tar.gz
 
 jobs:
   native:
@@ -45,6 +45,8 @@ jobs:
         run: >-
           cargo +1.85.0 test --release --locked -p aionema-gateway
           --test console --target ${{ matrix.target }}
+      - name: Verify the offline importer against pinned exporter fixtures
+        run: cargo +1.85.0 test --release --locked -p aionema-migration --test file_import --target ${{ matrix.target }}
       - name: Assemble archive with corresponding-source link and license notices
         env:
           RUSTUP_TOOLCHAIN: 1.85.0

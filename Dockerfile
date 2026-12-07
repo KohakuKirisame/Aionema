@@ -5,7 +5,7 @@ COPY Cargo.toml Cargo.lock LICENSE ./
 COPY crates ./crates
 COPY assets/brand/aionema.svg ./assets/brand/aionema.svg
 ARG REVISION=unversioned
-ARG SOURCE_URL=https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.5/aionema-0.1.0-alpha.5-source.tar.gz
+ARG SOURCE_URL=https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.6/aionema-0.1.0-alpha.6-source.tar.gz
 ENV AIONEMA_BUILD_REVISION=$REVISION AIONEMA_BUILD_SOURCE_URL=$SOURCE_URL
 COPY packaging/package.py ./packaging/package.py
 RUN cargo build --locked --release --workspace --bins --features aionema-research/wasm-controller \
@@ -14,13 +14,13 @@ RUN cargo build --locked --release --workspace --bins --features aionema-researc
 FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 ARG REVISION=unversioned
 LABEL org.opencontainers.image.title="Aionema 恒宇" \
-      org.opencontainers.image.version="0.1.0-alpha.5" \
+      org.opencontainers.image.version="0.1.0-alpha.6" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.source="https://github.com/KohakuKirisame/Aionema" \
       org.opencontainers.image.revision=$REVISION
 RUN groupadd --system --gid 10001 aionema && useradd --system --uid 10001 --gid aionema --home-dir /data aionema \
     && install -d -o aionema -g aionema /data /usr/share/doc/aionema
-COPY --from=build /work/target/release/aionema /work/target/release/aionema-replay /work/target/release/aionema-ledger /work/target/release/aionema-study /work/target/release/aionema-attention /work/target/release/aionema-reflect /work/target/release/aionema-society /usr/local/bin/
+COPY --from=build /work/target/release/aionema /work/target/release/aionema-replay /work/target/release/aionema-ledger /work/target/release/aionema-study /work/target/release/aionema-attention /work/target/release/aionema-reflect /work/target/release/aionema-society /work/target/release/aionema-import /usr/local/bin/
 COPY docs/guides/recall-policy.wat docs/guides/recall-policy.wasm /usr/share/doc/aionema/
 COPY --from=build /work/LICENSE /usr/share/doc/aionema/LICENSE
 COPY --from=build /work/packaging-notices/ /usr/share/doc/aionema/

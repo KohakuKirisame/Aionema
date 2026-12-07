@@ -76,3 +76,9 @@ The **本会话知识的跨会话使用方式** selector controls this room as a
 On QQ and Telegram, replying to your original incoming message lets you use `reply` in place of `ITEM`. An explicit keep-private request also sets a local boundary. Use the command to identify an exact message. A platform recall invalidates its future use. In a threaded platform conversation, reply to your own message with `Correction: …` to attach a replacement. A grant for the old version ends with the change.
 
 The local policy extracts short topic–value statements in English and Chinese. A source-authorized model can propose a grounded topic and value from an original clause. Every delivered statement remains available in the source knowledge view, including material without a usable cross-room proposition.
+
+## Find a conversation or inspect a reply
+
+Use **查找** or Ctrl/Cmd K to find authorized rooms by name, platform or account, or search material from the current room. Use the arrow keys to select a result, Enter to open it and Escape to return. **查看回答依据** below a delivered reply opens same-room evidence still available from its decision. **定位原消息** moves focus to the original message. A shortcut beneath the mobile conversation opens its library.
+
+Filter the library by expressions, jargon, stickers, people or memories. An inherited entry includes its source identity and file fingerprint. [Review an archive](import.en.md)

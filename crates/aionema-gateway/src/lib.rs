@@ -23,6 +23,8 @@ pub enum HostError {
     NotFound,
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("invalid import: {0}")]
+    Intake(#[from] aionema_migration::Error),
     #[error("platform service unavailable")]
     Platform,
     #[error("local database error")]
@@ -83,6 +85,17 @@ pub fn initialize(data: &Path, admin_token: Option<&str>) -> Result<Option<Strin
     settings.bootstrap(admin_token)
 }
 
+fn attributed(item: &aionema_runtime::Learned, text: String, question: &str) -> String {
+    if item.basis == aionema_runtime::LearningBasis::Inherited {
+        if question.is_ascii() {
+            format!("According to the imported record, {text}")
+        } else {
+            format!("据导入的资料，{text}")
+        }
+    } else {
+        text
+    }
+}
 pub struct LocalChat;
 impl Model for LocalChat {
     fn decide(&mut self, c: &Context) -> Result<Choice, String> {
@@ -105,12 +118,20 @@ impl Model for LocalChat {
             .any(|key| lower.contains(key));
         if asking {
             if let Some(item) = c.consolidated.first() {
-                return Ok(Choice::Reply(item.detail.clone()));
+                return Ok(Choice::Reply(attributed(item, item.detail.clone(), text)));
             }
             if (lower.contains("表情") || lower.contains("sticker"))
-                && view.learned.iter().any(|e| e.media.is_some())
+                && view
+                    .learned
+                    .iter()
+                    .any(|e| e.kind == LearnedKind::Sticker && e.media.is_some())
             {
-                let m = view.learned.iter().find_map(|e| e.media.as_ref()).unwrap();
+                let m = view
+                    .learned
+                    .iter()
+                    .filter(|e| e.kind == LearnedKind::Sticker)
+                    .find_map(|e| e.media.as_ref())
+                    .unwrap();
                 return Ok(Choice::Sticker {
                     digest: m.digest.clone(),
                     text: String::new(),
@@ -162,7 +183,11 @@ impl Model for LocalChat {
                     })
                 })
             {
-                return Ok(Choice::Reply(format!("{} · {}", item.label, item.detail)));
+                return Ok(Choice::Reply(attributed(
+                    item,
+                    format!("{} · {}", item.label, item.detail),
+                    text,
+                )));
             }
         }
         if view
@@ -173,7 +198,13 @@ impl Model for LocalChat {
             return Ok(Choice::Reply("记住了，下次在这个会话里还可以问我。".into()));
         }
         if ["你好", "hello", "hi"].contains(&lower.as_str()) {
-            return Ok(Choice::Reply("你好，我是 Aster。".into()));
+            return Ok(Choice::Reply(format!(
+                "你好，我是 {}。",
+                c.persona
+                    .as_ref()
+                    .map(|p| p.name.as_str())
+                    .unwrap_or("Aster")
+            )));
         }
         if asking {
             return Ok(Choice::Reply("这件事我还没有记下来。".into()));
