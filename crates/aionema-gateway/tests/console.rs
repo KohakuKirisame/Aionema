@@ -770,3 +770,41 @@ fn old_branch_generation_and_inflight_results_are_fenced() {
         .is_err()
     );
 }
+
+#[test]
+fn network_users_can_retrieve_the_license_and_find_source_from_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let anonymous = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let license = anonymous
+        .get(format!("{}/license", h.url))
+        .send()
+        .unwrap()
+        .text()
+        .unwrap();
+    assert!(
+        license.contains("GNU AFFERO GENERAL PUBLIC LICENSE")
+            && license.contains("Remote Network Interaction")
+    );
+    let source = anonymous.get(format!("{}/source", h.url)).send().unwrap();
+    assert!(source.status().is_redirection());
+    let link = source.headers()["location"].to_str().unwrap();
+    let room = h.info()["rooms"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        h.send(&room, "source", "/source", None)["decision"]["reply"],
+        link
+    );
+    assert_eq!(
+        anonymous
+            .get(format!("{}/health", h.url))
+            .send()
+            .unwrap()
+            .json::<Value>()
+            .unwrap()["version"],
+        env!("CARGO_PKG_VERSION")
+    );
+}

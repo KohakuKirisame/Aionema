@@ -2,6 +2,7 @@
 name = "aionema-gateway"
 description = "Live messaging gateways and plugin integration for Aionema."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
@@ -15,7 +16,8 @@ serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "fs"] }
 base64 = "0.22"
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
 subtle = "2"

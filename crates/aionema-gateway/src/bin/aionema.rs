@@ -2,12 +2,25 @@
 use aionema_gateway::{
     HostError,
     config::Settings,
-    initialize,
+    initialize, launch,
     web::{App, router},
 };
-use std::{net::SocketAddr, path::PathBuf};
+use std::{io::Write, net::SocketAddr};
 
-const HELP: &str = "Usage: aionema serve | admin add NAME | admin revoke NAME\nAIONEMA_DATA selects the data directory. AIONEMA_LISTEN defaults to 127.0.0.1:8787.";
+const HELP: &str = "Usage: aionema serve | launch | health | --version | admin add NAME | admin revoke NAME\nAIONEMA_DATA selects the data directory. AIONEMA_LISTEN defaults to 127.0.0.1:8787.";
+async fn stopping() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut term) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! { _=tokio::signal::ctrl_c()=>(),_=term.recv()=>() };
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -15,27 +28,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{HELP}");
         return Ok(());
     }
-    let data = std::env::var_os("AIONEMA_DATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("aionema-data"));
+    if matches!(args.as_slice(),[s] if s=="--version"||s=="-V") {
+        println!(
+            "Aionema {} ({})",
+            env!("CARGO_PKG_VERSION"),
+            env!("AIONEMA_REVISION")
+        );
+        return Ok(());
+    }
+    let launcher = matches!(args.as_slice(),[s] if s=="launch");
+    let bind: SocketAddr = std::env::var("AIONEMA_LISTEN")
+        .unwrap_or_else(|_| "127.0.0.1:8787".into())
+        .parse()?;
+    if matches!(args.as_slice(),[s] if s=="health") {
+        return if launch::healthy(bind) {
+            println!("Aionema is ready");
+            Ok(())
+        } else {
+            Err("Aionema is not ready".into())
+        };
+    }
+    if launcher && bind.port() != 0 && launch::healthy(bind) {
+        println!("Aionema console: http://{}", launch::local(bind));
+        launch::open_browser(bind);
+        return Ok(());
+    }
+    let local_data = launch::data_path(false);
+    let packaged_admin =
+        args.first().is_some_and(|s| s == "admin") && !Settings::path(&local_data).is_file();
+    let data = launch::data_path(launcher || packaged_admin);
     match args.as_slice() {
-        [] | [_] if args.is_empty() || args[0] == "serve" => {
+        [] | [_] if args.is_empty() || args[0] == "serve" || launcher => {
             let supplied = std::env::var("AIONEMA_ADMIN_TOKEN").ok();
             if let Some(token) = initialize(&data, supplied.as_deref())? {
                 println!("First administrator token (shown once): {token}");
             }
-            let bind: SocketAddr = std::env::var("AIONEMA_LISTEN")
-                .unwrap_or_else(|_| "127.0.0.1:8787".into())
-                .parse()?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
-            println!("Aionema console: http://{}", listener.local_addr()?);
+            println!(
+                "Aionema console: http://{}",
+                launch::local(listener.local_addr()?)
+            );
+            std::io::stdout().flush()?;
+            if launcher {
+                launch::open_browser(listener.local_addr()?);
+            }
             axum::serve(
                 listener,
                 router(App::new(data, std::env::var("AIONEMA_GATEWAY_TOKEN").ok())?),
             )
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
+            .with_graceful_shutdown(stopping())
             .await?;
         }
         [cmd, op, name] if cmd == "admin" && Settings::path(&data).is_file() => {

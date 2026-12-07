@@ -1,0 +1,97 @@
+name: Verify preview distribution
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/verify-distribution
+concurrency:
+  group: preview-distribution-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  AIONEMA_BUILD_REVISION: ${{ github.sha }}
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.1/aionema-0.1.0-alpha.1-source.tar.gz
+
+jobs:
+  native:
+    name: Package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: windows-2022, platform: windows-x86_64, target: x86_64-pc-windows-msvc}
+          - {runner: macos-15, platform: macos-arm64, target: aarch64-apple-darwin}
+          - {runner: macos-15-intel, platform: macos-x86_64, target: x86_64-apple-darwin}
+          - {runner: ubuntu-24.04, platform: linux-x86_64, target: x86_64-unknown-linux-gnu}
+          - {runner: ubuntu-24.04-arm, platform: linux-arm64, target: aarch64-unknown-linux-gnu}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install workspace toolchain
+        run: rustup toolchain install 1.85.0 --profile minimal
+      - name: Build native binaries
+        run: cargo +1.85.0 build --release --locked --workspace --bins --target ${{ matrix.target }}
+      - name: Assemble archive with corresponding-source link and license notices
+        env:
+          RUSTUP_TOOLCHAIN: 1.85.0
+        run: python packaging/package.py binary --out dist --platform ${{ matrix.platform }} --target ${{ matrix.target }} --bin-dir target/${{ matrix.target }}/release
+      - name: Launch the extracted package twice
+        run: python -c "from pathlib import Path; import subprocess,sys; p=next(x for x in Path('dist').iterdir() if not x.name.endswith('.sha256')); subprocess.run([sys.executable,'packaging/smoke.py','--archive',str(p)],check=True)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: rustup toolchain install 1.85.0 --profile minimal
+      - name: Bundle exact tracked tree and locked dependency sources
+        env:
+          RUSTUP_TOOLCHAIN: 1.85.0
+        run: python packaging/package.py source --out dist
+      - name: Rebuild without registry access and without a pre-existing crate cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/offline-source"
+          tar -xzf dist/*-source.tar.gz -C "$RUNNER_TEMP/offline-source"
+          cd "$RUNNER_TEMP"/offline-source/*-source
+          CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo +1.85.0 build --offline --locked --release --workspace --bins
+          ./target/release/aionema --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: corresponding-source
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build and verify the actual Compose deployment
+        run: python packaging/smoke.py --compose

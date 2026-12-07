@@ -19,6 +19,10 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
+**0.1.0-alpha.1 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.1) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+
 ## 会话与学习目录 · Chat and learning
 
 在管理台里和 Aster 聊几句，教它一句群里的黑话，发一个常用表情。打开条目，就能看到它从哪句话学来。部署者与授权管理员查看资料，群成员通过聊天适配器互动。
@@ -82,3 +86,5 @@ Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to t
 平台专用适配器和可选的主体导入将单独验收。Platform-specific adapters and optional MaiBot agent import have separate release gates.
 
 [文档 · Docs](docs/README.md) · [源码 · Source](crates) · [反馈 · Issues](https://github.com/KohakuKirisame/Aionema/issues)
+
+Aionema 恒宇 · [GNU Affero General Public License v3.0 only](LICENSE)

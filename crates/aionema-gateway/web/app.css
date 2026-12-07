@@ -927,3 +927,28 @@ dialog::backdrop {
     flex: 1;
   }
 }
+
+.source-links {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+}
+.source-links a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+.rail .source-links {
+  color: #c1d1d8;
+  padding: 8px 0;
+}
+@media (max-width: 800px) {
+  .rail .source-links {
+    grid-row: 3;
+    grid-column: 1/-1;
+    padding: 0 12px;
+  }
+  .rail .source-links a {
+    padding: 3px 0;
+  }
+}

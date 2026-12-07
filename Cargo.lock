@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aionema-gateway"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aionema-life",
  "aionema-runtime",
@@ -25,12 +25,13 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "uuid",
 ]
 
 [[package]]
 name = "aionema-life"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
  "uuid",
@@ -38,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "aionema-memory"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aionema-life",
  "serde",
@@ -48,11 +49,11 @@ dependencies = [
 
 [[package]]
 name = "aionema-migration"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "aionema-research"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aionema-life",
  "aionema-runtime",
@@ -64,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "aionema-runtime"
-version = "0.1.0-dev"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aionema-life",
  "aionema-memory",
@@ -1361,6 +1362,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e464cf451ba96ebfc6f9b6542f17ee8b8956e33f1e40d9690624e59d7a7f8a4b"
+dependencies = [
+ "bytes",
+ "futures-core",
+ "futures-sink",
+ "pin-project-lite",
  "tokio",
 ]
 

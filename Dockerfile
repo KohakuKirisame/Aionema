@@ -1,0 +1,33 @@
+FROM rust:1.85.0-bookworm@sha256:0ff31c9ffa641a62e48d543fb00b4960955ea375f40776f40f585b89e654cc5e AS build
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+WORKDIR /work
+COPY Cargo.toml Cargo.lock LICENSE ./
+COPY crates ./crates
+COPY assets/brand/aionema.svg ./assets/brand/aionema.svg
+ARG REVISION=unversioned
+ARG SOURCE_URL=https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.1/aionema-0.1.0-alpha.1-source.tar.gz
+ENV AIONEMA_BUILD_REVISION=$REVISION AIONEMA_BUILD_SOURCE_URL=$SOURCE_URL
+COPY packaging/package.py ./packaging/package.py
+RUN cargo build --locked --release --workspace --bins \
+    && python3 packaging/package.py notices --out /work/packaging-notices
+
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+ARG REVISION=unversioned
+LABEL org.opencontainers.image.title="Aionema 恒宇" \
+      org.opencontainers.image.version="0.1.0-alpha.1" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.source="https://github.com/KohakuKirisame/Aionema" \
+      org.opencontainers.image.revision=$REVISION
+RUN groupadd --system --gid 10001 aionema && useradd --system --uid 10001 --gid aionema --home-dir /data aionema \
+    && install -d -o aionema -g aionema /data /usr/share/doc/aionema
+COPY --from=build /work/target/release/aionema /work/target/release/aionema-replay /work/target/release/aionema-ledger /work/target/release/aionema-study /work/target/release/aionema-attention /usr/local/bin/
+COPY --from=build /work/LICENSE /usr/share/doc/aionema/LICENSE
+COPY --from=build /work/packaging-notices/ /usr/share/doc/aionema/
+USER 10001:10001
+ENV AIONEMA_DATA=/data AIONEMA_LISTEN=0.0.0.0:8787
+WORKDIR /data
+VOLUME ["/data"]
+EXPOSE 8787
+HEALTHCHECK --interval=10s --timeout=4s --start-period=5s --retries=3 CMD ["aionema","health"]
+ENTRYPOINT ["aionema"]
+CMD ["serve"]

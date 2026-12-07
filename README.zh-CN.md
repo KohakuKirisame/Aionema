@@ -10,6 +10,8 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
+**0.1.0-alpha.1 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.1) · [部署指南](docs/guides/deploy.zh-CN.md)
+
 ## 聊过的话，有迹可循
 
 教 Aster 一句群里的黑话，发一个常用表情，下次聊天时再问起。管理台把会话与学习目录放在一起。部署者和授权管理员可以查看条目、原消息与版本，群成员通过聊天适配器和 Aster 互动。
@@ -54,3 +56,5 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。平台专用适配器和可选的 MaiBot 主体导入将单独验收。
 
 [文档](docs/README.md) · [源码](crates) · [反馈问题](https://github.com/KohakuKirisame/Aionema/issues)
+
+Aionema 恒宇 · [GNU Affero General Public License v3.0 only](LICENSE)

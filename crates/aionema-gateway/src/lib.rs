@@ -1,6 +1,7 @@
 //! Hermes · Native chat host, operator console and authenticated adapter ingress.
 
 pub mod config;
+pub mod launch;
 pub mod web;
 
 use aionema_life::{Audience, BirthProfile, Grant, Scope};

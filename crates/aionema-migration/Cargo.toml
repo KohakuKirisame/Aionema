@@ -2,6 +2,7 @@
 name = "aionema-migration"
 description = "Optional import of MaiBot profiles and memories into Aionema."
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true

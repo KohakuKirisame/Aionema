@@ -389,7 +389,19 @@ fn respond(
     id: &str,
     sender: &mut impl Sender,
 ) -> Result<Option<DeliveryStatus>, HostError> {
-    if let Some(mut model) = app.settings()?.model(scope)? {
+    if ledger
+        .snapshot()?
+        .event(id)
+        .is_some_and(|e| matches!(e.text.trim(), "/source" | "/源码"))
+    {
+        struct Source;
+        impl Model for Source {
+            fn decide(&mut self, _: &Context) -> Result<Choice, String> {
+                Ok(Choice::Reply(crate::launch::chat_source_offer()))
+            }
+        }
+        ledger.decide(id, &WallClock, &mut Source)?;
+    } else if let Some(mut model) = app.settings()?.model(scope)? {
         ledger.decide(id, &WallClock, &mut model)?;
     } else {
         ledger.decide(id, &WallClock, &mut LocalChat)?;
@@ -534,6 +546,7 @@ async fn ingress(
             return Err(HostError::Forbidden);
         }
         let id = event_id(&scope, &x.id)?;
+        let source_request = matches!(x.text.trim(), "/source" | "/源码");
         ledger.receive_chat(
             ChatInput {
                 id: id.clone(),
@@ -541,7 +554,7 @@ async fn ingress(
                 speaker: x.speaker,
                 display: x.display,
                 text: x.text,
-                addressed: x.addressed || scope.audience == Audience::Direct,
+                addressed: x.addressed || scope.audience == Audience::Direct || source_request,
                 platform_time: x.platform_time,
                 attachment: decode(x.attachment)?,
             },
@@ -643,7 +656,22 @@ pub fn router(app: App) -> Router {
                 )
             }),
         )
-        .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
+        .route(
+            "/license",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    include_str!("../../../LICENSE"),
+                )
+            }),
+        )
+        .route("/source", get(crate::launch::source))
+        .route(
+            "/health",
+            get(|| async {
+                Json(json!({"app":"aionema","status":"ok","version":env!("CARGO_PKG_VERSION")}))
+            }),
+        )
         .route("/api/login", post(login))
         .route("/gateway/messages", post(ingress))
         .route("/gateway/receipts", post(confirm))

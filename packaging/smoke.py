@@ -1,0 +1,170 @@
+"""Verify extracted native packages or an isolated Compose deployment through the real console."""
+
+import argparse
+import http.cookiejar
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class Console:
+    def __init__(self, port):
+        self.base = f"http://127.0.0.1:{port}"
+        self.client = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def call(self, path, body=None, method=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
+            "X-Aionema-Request": "console", "Content-Type": "application/json", "Origin": self.base})
+        with self.client.open(req, timeout=8) as response:
+            return json.load(response) if response.status != 204 else None
+
+    def ready(self):
+        for _ in range(120):
+            try:
+                health = self.call("/health")
+                if health.get("app") == "aionema" and health.get("status") == "ok":
+                    return
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.25)
+        raise RuntimeError("The Aionema health endpoint did not become ready")
+
+    def verify(self, token, seed):
+        self.ready()
+        try:
+            self.call("/api/state")
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+        else:
+            raise RuntimeError("Unauthenticated request reached operator data")
+        self.call("/api/login", {"token": token})
+        state = self.call("/api/state")
+        room = state["rooms"][0]["id"]
+        if seed:
+            turn = self.call(f"/api/rooms/{room}/messages", {
+                "id": "release-smoke", "text": "moonstep means a night walk", "attachment": None})
+            assert turn["delivery"]["delivered"] and len(turn["messages"]) == 2, turn
+        items = self.call(f"/api/rooms/{room}/catalog")["items"]
+        assert any(row["kind"] == "jargon" and row["detail"] == "a night walk" for row in items)
+        return state["life"]
+
+
+def unpack(package, directory):
+    if package.suffix == ".zip":
+        with zipfile.ZipFile(package) as archive:
+            for entry in archive.infolist():
+                path = Path(entry.filename)
+                if path.is_absolute() or ".." in path.parts:
+                    raise ValueError(f"Unsafe archive path: {path}")
+                archive.extract(entry, directory)
+                mode = entry.external_attr >> 16
+                if mode and os.name != "nt":
+                    (directory / path).chmod(stat.S_IMODE(mode))
+    else:
+        with tarfile.open(package) as archive:
+            archive.extractall(directory, filter="data")
+    roots = list(directory.iterdir())
+    assert len(roots) == 1 and roots[0].is_dir()
+    return roots[0]
+
+
+def stop(process):
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], check=False, capture_output=True)
+    else:
+        process.send_signal(signal.SIGINT)
+    try:
+        process.wait(timeout=12)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def native(package):
+    with tempfile.TemporaryDirectory(prefix="Aionema release smoke ") as tmp:
+        tmp = Path(tmp)
+        extracted = tmp / "package with spaces"
+        extracted.mkdir()
+        folder = unpack(package, extracted)
+        launchers = [f for f in folder.iterdir() if f.name.startswith("Start Aionema.")]
+        assert len(launchers) == 1
+        assert "GNU AFFERO GENERAL PUBLIC LICENSE" in (folder / "LICENSE").read_text()
+        assert "Corresponding source" in (folder / "SOURCE.txt").read_text()
+        assert (folder / "THIRD-PARTY-NOTICES.txt").stat().st_size > 10000
+        exe = folder / ("aionema.exe" if os.name == "nt" else "aionema")
+        port = free_port()
+        env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")
+        env.pop("AIONEMA_ADMIN_TOKEN", None)
+        launcher = ["cmd.exe", "/d", "/c", launchers[0].name] if os.name == "nt" else [str(launchers[0])]
+        assert subprocess.run([exe, "--version"], env=env, check=True, capture_output=True).stdout.startswith(b"Aionema ")
+        identity = token = None
+        for first in (True, False):
+            log = tmp / ("first.log" if first else "restart.log")
+            with log.open("wb") as stream:
+                process = subprocess.Popen(launcher, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=stream, stderr=stream)
+                try:
+                    console = Console(port)
+                    console.ready()
+                    subprocess.run([exe, "health"], env=env, check=True, capture_output=True)
+                    if first:
+                        line = next(s for s in log.read_text(encoding="utf-8", errors="replace").splitlines() if s.startswith("First administrator token"))
+                        token = line.rsplit(": ", 1)[1]
+                    life = console.verify(token, first)
+                    if first:
+                        identity = life
+                        # A second launch opens the same service and returns.
+                        subprocess.run(launcher, cwd=folder, env=env, check=True, timeout=10, capture_output=True)
+                    else:
+                        assert life == identity
+                finally:
+                    stop(process)
+        print(f"Verified launcher, health, authentication, chat, learning and restart for {package.name}")
+
+
+def container():
+    port = free_port()
+    token = "compose-smoke-only-operator-token"
+    env = dict(os.environ, AIONEMA_PORT=str(port), AIONEMA_ADMIN_TOKEN=token)
+    prefix = ["docker", "compose", "-p", f"aionema-preview-smoke-{os.getpid()}"]
+    try:
+        subprocess.run(prefix + ["up", "--build", "-d"], env=env, check=True)
+        first = Console(port).verify(token, True)
+        subprocess.run(prefix + ["restart"], env=env, check=True)
+        assert Console(port).verify(token, False) == first
+        binary = subprocess.run(prefix + ["exec", "-T", "aionema", "aionema", "health"], env=env, check=True, capture_output=True)
+        assert b"ready" in binary.stdout
+        print("Verified Compose health, authentication, chat, named-volume persistence and restart")
+    finally:
+        subprocess.run(prefix + ["down", "--volumes"], env=env, check=False)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--archive", type=Path)
+    group.add_argument("--compose", action="store_true")
+    args = parser.parse_args()
+    if args.compose:
+        container()
+    else:
+        native(args.archive)
