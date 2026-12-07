@@ -4,6 +4,21 @@
 
 Run Aster’s star-chart conversation with your chosen model. The replay sends the synthetic group question and its scoped evidence to one named service. Replies go to the simulated sender. The original two-policy replay with fixed choices remains available without credentials.
 
+<a id="switch-model"></a>
+
+## Change the model for a running room
+
+1. Sign in as an administrator and select the room. Open **模型服务** and save the profiles you want to compare. For a room’s first external binding, select **使用此服务** to connect directly, or **先模拟比较** to inspect a comparison first.
+2. On the candidate service, choose **比较后切换**. Select up to 32 entries or dispositions from this room and edit the four questions about commitments, memory, expression and refusal. You can leave the evidence selection empty. **预览检查点与输入** freezes a checkpoint and shows the selected labels, details, scores and questions. Preparing this view makes zero provider calls.
+3. Inspect the input, then select **运行模拟**. Each external profile gets at most four requests. With a local reference there are four external requests in total, with two external profiles there are eight. Each call uses up to 256 output tokens, subject to the profile’s lower limit. Only the displayed evidence and question go into the continuity prompt. The main conversation continues on its current binding. All trial replies go to a simulated sender.
+4. Choose a scenario to read the answers side by side, including silence, refusal or an alternative. **查看输入与指纹** shows the projected JSON and SHA-256. The result also records the returned model ID and reported token usage. Select **切换到** to apply the candidate. A cancelled, expired or changed source requires a fresh valid preview. Unconfirmed requests stay recorded and are never issued a second time by a retry.
+
+The comparison belongs to the login, room, profile generations and evidence versions that created it. Its authorization lasts up to 15 minutes. A preserved, applied comparison is available to authorized administrators through **查看比较**. Source withdrawal, correction and erasure can retire the underlying report.
+
+![Operator comparing the current and candidate model on a learned expression](../../assets/screens/model-switch.png)
+
+**Rollback.** Open **本会话的切换记录**. Choose the previous binding, or **恢复 v…** for an earlier profile generation that is still available. A rollback records a new binding version for the same LifeId and uses the existing ledger, including messages received after the switch. **改用本地规则** detaches the external service immediately. Saving a replacement configuration or credential also detaches its old generation. Review the replacement before reconnecting it.
+
 ## Configure a profile
 
 Copy the example from the repository root. Set the model ID to one enabled for your account or loaded by your local server. The examples illustrate service configuration. Record the exact model used for an experiment.

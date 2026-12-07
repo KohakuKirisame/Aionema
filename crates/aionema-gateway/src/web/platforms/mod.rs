@@ -258,6 +258,7 @@ fn process(app: &App, driver: &impl Driver, mut msg: Incoming) -> Result<Json<Va
             None
         };
         handoff(
+            app,
             &mut ledger,
             &id,
             &mut Deliver {

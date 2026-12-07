@@ -1,5 +1,7 @@
 //! Local operator credentials and model configuration, outside the subject archive.
 
+mod models;
+
 use crate::HostError;
 use aionema_life::Scope;
 use aionema_runtime::provider::{ApiModel, Profiles};
@@ -57,6 +59,22 @@ impl Settings {
           CREATE TABLE IF NOT EXISTS profiles (name TEXT PRIMARY KEY, config TEXT NOT NULL, secret TEXT);
           CREATE TABLE IF NOT EXISTS room_models (room TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES profiles(name));
         ")?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > 1 {
+            return Err(HostError::Bad(
+                "unsupported operator settings database version",
+            ));
+        }
+        if version == 0 {
+            let tx = rusqlite::Transaction::new_unchecked(
+                &conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS profile_versions(name TEXT PRIMARY KEY REFERENCES profiles(name) ON DELETE CASCADE,generation TEXT NOT NULL);
+                INSERT OR IGNORE INTO profile_versions SELECT name,lower(hex(randomblob(16))) FROM profiles;
+                PRAGMA user_version=1;")?;
+            tx.commit()?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -171,29 +189,20 @@ impl Settings {
             .execute("DELETE FROM sessions WHERE digest=?1", [digest(token)])?;
         Ok(())
     }
-    pub fn profiles(&self) -> Result<Value, HostError> {
-        let mut q = self.conn.prepare("SELECT room,name FROM room_models")?;
-        let active = q
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<std::collections::BTreeMap<_, _>>>()?;
-        let mut stmt = self
-            .conn
-            .prepare("SELECT name,config FROM profiles ORDER BY name")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        let mut items = Vec::new();
-        for row in rows {
-            let (name, s) = row?;
-            let config: Value = serde_json::from_str(&s)?;
-            items.push(json!({"name":name,"provider":config["provider"],"model":config["model"],"base_url":config["base_url"],"reasoning":config["reasoning"]}));
-        }
-        Ok(json!({"by_room":active,"items":items}))
-    }
-
     pub fn save_profile(
+        &self,
+        name: &str,
+        config: Value,
+        key: Option<String>,
+    ) -> Result<(), HostError> {
+        self.save_profile_as(name, config, key, None)
+    }
+    pub(crate) fn save_profile_as(
         &self,
         name: &str,
         mut config: Value,
         key: Option<String>,
+        who: Option<&aionema_runtime::store::editor::EditorIdentity>,
     ) -> Result<(), HostError> {
         if name.trim().is_empty() || name.len() > 80 {
             return Err(HostError::Bad("invalid profile name"));
@@ -217,47 +226,29 @@ impl Settings {
         profiles
             .connect_with(name, vec![], |_| key.clone())
             .map_err(|_| HostError::Bad("check the model, API base and credential"))?;
-        let tx = self.conn.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(who) = who {
+            Self::login_expiry(&tx, who)?;
+        }
         tx.execute("DELETE FROM room_models WHERE name=?1", [name])?;
         tx.execute("INSERT INTO profiles VALUES (?1,?2,?3) ON CONFLICT(name) DO UPDATE SET config=excluded.config,secret=excluded.secret",
             params![name,serde_json::to_string(&config)?,key.filter(|k|!k.is_empty())])?;
+        tx.execute("INSERT INTO profile_versions VALUES(?1,?2) ON CONFLICT(name) DO UPDATE SET generation=excluded.generation",
+            params![name,Uuid::new_v4().simple().to_string()])?;
         tx.commit()?;
-        Ok(())
-    }
-    pub fn select(&self, room: &str, name: Option<&str>) -> Result<(), HostError> {
-        if let Some(name) = name {
-            if !self.conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM profiles WHERE name=?1)",
-                [name],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Err(HostError::Bad("unknown profile"));
+        if let Some(dir) = self.conn.path().and_then(|p| Path::new(p).parent()) {
+            let path = crate::life_path(dir);
+            if path.exists() {
+                self.with_registry(
+                    &mut aionema_runtime::store::Ledger::open(path)?,
+                    None,
+                    |_, _, _| Ok(()),
+                )?;
             }
-            self.conn.execute("INSERT INTO room_models VALUES(?1,?2) ON CONFLICT(room) DO UPDATE SET name=excluded.name",params![room,name])?;
-        } else {
-            self.conn
-                .execute("DELETE FROM room_models WHERE room=?1", [room])?;
         }
         Ok(())
-    }
-    pub fn model(&self, scope: &Scope) -> Result<Option<ApiModel>, HostError> {
-        let row: Option<(String, String, Option<String>)> = self
-            .conn
-            .query_row(
-                "SELECT p.name,p.config,p.secret FROM profiles p JOIN room_models s ON p.name=s.name WHERE s.room=?1",
-                [crate::room_id(scope)],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        let Some((name, encoded, key)) = row else {
-            return Ok(None);
-        };
-        let config: Value = serde_json::from_str(&encoded)?;
-        let profiles: Profiles = serde_json::from_value(json!({"providers":{&name:config}}))?;
-        Ok(Some(
-            profiles
-                .connect_with(&name, vec![scope.clone()], |_| key)
-                .map_err(|_| HostError::Bad("invalid selected model profile"))?,
-        ))
     }
 }

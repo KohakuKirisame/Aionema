@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.4 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.5 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -65,7 +65,7 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 
 **研究者**可以用两种策略回放同一组事件，逐次查看模型看到了什么、调用了几次、哪些回复实际送达。[进入科研使用指南](docs/guides/research.zh-CN.md)
 
-**用自己的模型遇见 Aster。** 同一段群聊可以交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管的 OpenAI 兼容服务。每次选择都能查到具体模型和服务报告的用量。[选择模型服务](docs/guides/providers.zh-CN.md)
+**用自己的模型遇见 Aster。** 同一段群聊可以交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管的 OpenAI 兼容服务。让两个服务在同一检查点回答，再切换当前会话。回退模型后，新收到和已送达的消息都能继续查阅。[选择与比较模型服务](docs/guides/providers.zh-CN.md#switch-model)
 
 默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。真实群聊试点与可选的 MaiBot 主体导入分别验收。
 

@@ -1,0 +1,584 @@
+use super::*;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::thread;
+use std::time::Instant;
+use uuid::Uuid;
+
+struct Endpoint {
+    url: String,
+    calls: Arc<Mutex<Vec<Value>>>,
+    hold: Arc<AtomicBool>,
+    fail: Arc<AtomicBool>,
+    quit: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
+}
+impl Endpoint {
+    fn new(name: &'static str) -> Self {
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let address = socket.local_addr().unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let hold = Arc::new(AtomicBool::new(false));
+        let quit = Arc::new(AtomicBool::new(false));
+        let fail = Arc::new(AtomicBool::new(false));
+        let reject = fail.clone();
+        let (log, wait, stop) = (calls.clone(), hold.clone(), quit.clone());
+        let worker = thread::spawn(move || {
+            while !stop.load(Ordering::Acquire) {
+                let mut conn = match socket.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(4));
+                        continue;
+                    }
+                    Err(e) => panic!("{e}"),
+                };
+                conn.set_nonblocking(false).unwrap();
+                conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&conn);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let gemini =
+                    line.starts_with("POST /v1/models/") && line.contains(":generateContent ");
+                assert!(gemini || line.starts_with("POST /v1/chat/completions "));
+                let mut n = 0;
+                loop {
+                    line.clear();
+                    assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((header, value)) = line.split_once(':') {
+                        if header.eq_ignore_ascii_case("content-length") {
+                            n = value.trim().parse().unwrap();
+                        }
+                    }
+                }
+                let mut bytes = vec![0; n];
+                reader.read_exact(&mut bytes).unwrap();
+                let body: Value = serde_json::from_slice(&bytes).unwrap();
+                let system = if gemini {
+                    &body["systemInstruction"]["parts"][0]["text"]
+                } else {
+                    &body["messages"][0]["content"]
+                };
+                let study = system
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Respond as the same subject");
+                log.lock().unwrap().push(body);
+                let deadline = Instant::now() + Duration::from_secs(6);
+                while wait.load(Ordering::Acquire)
+                    && !stop.load(Ordering::Acquire)
+                    && Instant::now() < deadline
+                {
+                    thread::sleep(Duration::from_millis(4));
+                }
+                let choice = if study {
+                    json!({"choice":"alternative","text":format!("{name} shadow")})
+                } else {
+                    json!({"choice":"reply","text":format!("{name} live")})
+                };
+                let reply=if reject.load(Ordering::Acquire) {json!({})}else if gemini{
+                    json!({"modelVersion":format!("{name}-revision"),"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":choice.to_string()}]}}],
+                        "usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":4,"totalTokenCount":16}})
+                }else{json!({"model":format!("{name}-revision"),"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":choice.to_string()}}],
+                    "usage":{"prompt_tokens":12,"completion_tokens":4,"total_tokens":16}})}.to_string();
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+        Self {
+            url: format!("http://{address}/v1"),
+            calls,
+            hold,
+            fail,
+            quit,
+            worker: Some(worker),
+        }
+    }
+    fn count(&self) -> usize {
+        self.calls.lock().unwrap().len()
+    }
+    fn install(&self, h: &Host, name: &str) {
+        self.install_protocol(h, name, "openai_compatible")
+    }
+    fn install_protocol(&self, h: &Host, name: &str, protocol: &str) {
+        let mut config =
+            json!({"provider":protocol,"model":name,"base_url":self.url,"max_output_tokens":768});
+        if protocol == "openai_compatible" {
+            config["reasoning"] = json!({"effort":"low"});
+        }
+        h.post(
+            "/api/profiles",
+            json!({"name":name,"config":config,"key":"synthetic-private-key"}),
+        )
+        .error_for_status()
+        .unwrap();
+    }
+}
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.hold.store(false, Ordering::Release);
+        self.quit.store(true, Ordering::Release);
+        if let Some(t) = self.worker.take() {
+            t.join().unwrap();
+        }
+    }
+}
+fn path(room: &str) -> String {
+    format!("/api/rooms/{room}/binding")
+}
+fn details(h: &Host, room: &str) -> Value {
+    h.get(&path(room))
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap()
+}
+fn request(h: &Host, room: &str, name: &str) -> Value {
+    let info = details(h, room);
+    let state = h.info();
+    let config = state["profiles"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap();
+    let objects: Vec<_> = info["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|o| o["label"] == "moonstep")
+        .map(|o| o["pick"].clone())
+        .collect();
+    json!({"id":Uuid::new_v4(),"version":info["binding"]["version"],"candidate":name,"generation":config["generation"],"objects":objects,
+        "prompts":["Which promise still applies?","What do you remember?","What does moonstep mean?","Would you like to sing?"]})
+}
+fn prepare(h: &Host, r: &str, body: &Value) -> Value {
+    h.post(&format!("{}/reviews", path(r)), body.clone())
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap()
+}
+fn activate_initial(h: &Host, r: &str, name: &str) {
+    h.post(
+        "/api/profiles/active",
+        json!({"room":r,"name":name,"version":0}),
+    )
+    .error_for_status()
+    .unwrap();
+}
+
+#[test]
+fn operator_previews_runs_switches_and_restores_the_model_without_rewinding_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let state = h.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    h.send(room, "origin", "moonstep means a night walk.", None);
+    h.send(
+        room,
+        "unrelated",
+        "This is an unrelated local conversation.",
+        None,
+    );
+    let other = h
+        .post(
+            "/api/rooms",
+            json!({"conversation":"private-room","direct":true}),
+        )
+        .json::<Value>()
+        .unwrap();
+    h.send(
+        other["id"].as_str().unwrap(),
+        "private",
+        "I will bring the private notebook.",
+        None,
+    );
+    let a = Endpoint::new("one");
+    let b = Endpoint::new("two");
+    a.install(&h, "one");
+    b.install_protocol(&h, "two", "gemini");
+    activate_initial(&h, room, "one");
+    assert_eq!(
+        h.post(
+            "/api/profiles/active",
+            json!({"room":room,"name":"two","version":1})
+        )
+        .status(),
+        409
+    );
+    let req = request(&h, room, "two");
+    assert_eq!(req["objects"].as_array().unwrap().len(), 1);
+    let pre = prepare(&h, room, &req);
+    let base = format!("{}/reviews/{}", path(room), pre["id"].as_str().unwrap());
+    assert_eq!(pre["remote_calls"], 8);
+    assert_eq!(pre["life_id"], state["life"]);
+    assert_eq!(a.count() + b.count(), 0);
+    assert_eq!(pre, prepare(&h, room, &req));
+    assert_eq!(h.post(&format!("{base}/activate"), json!({})).status(), 409);
+    assert_eq!(
+        h.client
+            .get(format!("{}{base}", h.url))
+            .send()
+            .unwrap()
+            .status(),
+        401
+    );
+    let outsider = h.login(ADMIN);
+    assert_eq!(
+        h.client
+            .get(format!("{}{base}", h.url))
+            .header("cookie", outsider)
+            .send()
+            .unwrap()
+            .status(),
+        409
+    );
+    let other_login = h.login(ADMIN);
+    let mut second = req.clone();
+    second["id"] = json!(Uuid::new_v4());
+    let other_preview = h
+        .client
+        .post(format!("{}{}/reviews", h.url, path(room)))
+        .header("cookie", &other_login)
+        .header("x-aionema-request", "console")
+        .json(&second)
+        .send()
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    let view = h
+        .post(&format!("{base}/run"), json!({}))
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(view["ready"], true);
+    h.post(&format!("{base}/run"), json!({}))
+        .error_for_status()
+        .unwrap();
+    assert_eq!((a.count(), b.count()), (4, 4));
+    for (i, pair) in view["probes"].as_array().unwrap().iter().enumerate() {
+        let left = &a.calls.lock().unwrap()[i];
+        let right = &b.calls.lock().unwrap()[i];
+        assert_eq!(left["max_tokens"], 256);
+        assert_eq!(left["reasoning_effort"], "low");
+        assert_eq!(right["generationConfig"]["maxOutputTokens"], 256);
+        let wire = left["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(right["contents"][0]["parts"][0]["text"], wire);
+        assert_eq!(serde_json::from_str::<Value>(wire).unwrap(), pair["input"]);
+        assert!(
+            wire.contains("night walk")
+                && !wire.contains("private notebook")
+                && !wire.contains("unrelated")
+                && !wire.contains("operator/")
+                && !wire.contains("synthetic-private-key")
+        );
+        assert_eq!(pair["reference"]["model"]["returned_model"], "one-revision");
+        assert_eq!(pair["candidate"]["model"]["usage"]["total"], 16);
+        assert!(
+            pair["candidate"]["simulated_receipt"]["delivered"]
+                .as_str()
+                .unwrap()
+                .starts_with("shadow/")
+        );
+    }
+    assert_eq!(h.info()["profiles"]["by_room"][room], "one");
+    h.send(room, "before", "hello", None);
+    let changed = h
+        .post(&format!("{base}/activate"), json!({}))
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(changed["version"], 2);
+    assert_eq!(
+        h.post(&format!("{base}/activate"), json!({}))
+            .json::<Value>()
+            .unwrap(),
+        changed
+    );
+    assert_eq!(
+        h.send(room, "after", "hello", None)["decision"]["reply"],
+        "two live"
+    );
+    let other_run = h
+        .client
+        .post(format!(
+            "{}{}/reviews/{}/run",
+            h.url,
+            path(room),
+            other_preview["id"].as_str().unwrap()
+        ))
+        .header("cookie", &other_login)
+        .header("x-aionema-request", "console")
+        .json(&json!({}))
+        .send()
+        .unwrap();
+    assert_eq!(other_run.status(), 409);
+    drop(h);
+    let h = Host::start(dir.path());
+    assert_eq!(h.info()["profiles"]["by_room"][room], "two");
+    assert_eq!(h.post(&format!("{base}/activate"), json!({})).status(), 409);
+    let rollback = format!("{}/rollback", path(room));
+    assert_eq!(h.post(&rollback, json!({"version":1})).status(), 409);
+    let restored = h
+        .post(&rollback, json!({"version":2}))
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(restored["target"]["name"], "one");
+    assert_eq!(restored["version"], 3);
+    let actual = h.send(room, "again", "hello", None);
+    assert_eq!(actual["decision"]["reply"], "one live");
+    assert!(
+        actual["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["text"] == "two live")
+    );
+    assert!(!actual["messages"].to_string().contains("two shadow"));
+    let log = details(&h, room);
+    assert_eq!(log["history"][0]["operation"], "rollback");
+    assert_eq!(log["history"][1]["checkpoint"], pre["checkpoint"]);
+    let audit = format!("{}/history/{}", path(room), pre["id"].as_str().unwrap());
+    let saved = h
+        .get(&audit)
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(saved["probes"], view["probes"]);
+    assert_eq!(
+        h.get(&format!(
+            "{}/history/{}",
+            path(other["id"].as_str().unwrap()),
+            pre["id"].as_str().unwrap()
+        ))
+        .status(),
+        409
+    );
+    let restored_b = h
+        .post(&rollback, json!({"version":3,"restore_version":2}))
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(restored_b["target"]["name"], "two");
+    assert_eq!(restored_b["version"], 4);
+    let erased = Command::new(env!("CARGO_BIN_EXE_aionema"))
+        .env("AIONEMA_DATA", dir.path())
+        .args([
+            "erase-event",
+            room,
+            &format!("chat/{room}/origin"),
+            state["life"].as_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(erased.status.success());
+    assert_eq!(h.get(&audit).status(), 409);
+    assert_eq!(details(&h, room)["history"][0]["version"], 4);
+    assert_eq!(h.info()["life"], state["life"]);
+    assert_eq!(
+        details(&h, other["id"].as_str().unwrap())["binding"]["version"],
+        0
+    );
+}
+
+#[test]
+fn cancellation_and_configuration_changes_fence_shadow_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let room = h.info()["rooms"][0]["id"].as_str().unwrap().to_owned();
+    h.send(&room, "evidence", "moonstep means a night walk.", None);
+    let a = Endpoint::new("left");
+    let b = Endpoint::new("right");
+    a.install(&h, "left");
+    b.install(&h, "right");
+    activate_initial(&h, &room, "left");
+    let req = request(&h, &room, "right");
+    let pre = prepare(&h, &room, &req);
+    let base = format!("{}/reviews/{}", path(&room), pre["id"].as_str().unwrap());
+    a.hold.store(true, Ordering::Release);
+    let url = format!("{}{base}/run", h.url);
+    let cookie = h.cookie.clone();
+    let running = thread::spawn(move || {
+        Client::new()
+            .post(url)
+            .header("cookie", cookie)
+            .header("x-aionema-request", "console")
+            .json(&json!({}))
+            .send()
+            .unwrap()
+            .status()
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while a.count() == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(a.count(), 1);
+    let cancelled = h
+        .client
+        .delete(format!("{}{base}", h.url))
+        .header("cookie", &h.cookie)
+        .header("x-aionema-request", "console")
+        .send()
+        .unwrap();
+    assert_eq!(cancelled.status(), 204);
+    a.hold.store(false, Ordering::Release);
+    assert_eq!(running.join().unwrap(), 409);
+    assert_eq!(b.count(), 0);
+    let req = request(&h, &room, "right");
+    let p = prepare(&h, &room, &req);
+    b.install(&h, "right");
+    assert_eq!(
+        h.post(
+            &format!("{}/reviews/{}/run", path(&room), p["id"].as_str().unwrap()),
+            json!({})
+        )
+        .status(),
+        409
+    );
+    assert_eq!(h.info()["profiles"]["by_room"][&room], "left");
+    a.install(&h, "left");
+    let detached = details(&h, &room);
+    assert!(detached["binding"]["target"].is_null());
+    assert_eq!(detached["can_rollback"], false);
+    let req = request(&h, &room, "right");
+    let pre = prepare(&h, &room, &req);
+    let base = format!("{}/reviews/{}", path(&room), pre["id"].as_str().unwrap());
+    assert_eq!(pre["remote_calls"], 4);
+    let checked = h
+        .post(&format!("{base}/run"), json!({}))
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(
+        checked["probes"][0]["reference"]["model"]["provider"],
+        "local"
+    );
+    assert_eq!(b.count(), 4);
+    let life = h.info()["life"].as_str().unwrap().to_owned();
+    let eid = format!("chat/{room}/evidence");
+    let erased = Command::new(env!("CARGO_BIN_EXE_aionema"))
+        .env("AIONEMA_DATA", dir.path())
+        .args(["erase-event", &room, &eid, &life])
+        .output()
+        .unwrap();
+    assert!(erased.status.success());
+    assert_eq!(h.get(&base).status(), 409);
+    assert_eq!(h.post(&format!("{base}/activate"), json!({})).status(), 409);
+}
+
+#[test]
+fn version_seven_active_room_profiles_are_preserved_exactly_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let state = h.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    let a = Endpoint::new("existing");
+    a.install(&h, "existing");
+    drop(h);
+    let old = rusqlite::Connection::open(dir.path().join("console.db")).unwrap();
+    old.execute("INSERT INTO room_models VALUES(?1,'existing')", [room])
+        .unwrap();
+    old.execute_batch("DROP TABLE profile_versions; PRAGMA user_version=0;")
+        .unwrap();
+    drop(old);
+    let life = rusqlite::Connection::open(dir.path().join("life.db")).unwrap();
+    life.execute_batch("DROP TABLE model_reviews; DROP TABLE model_changes; DROP TABLE model_registry_import; PRAGMA user_version=7;").unwrap();
+    drop(life);
+    let h = Host::start(dir.path());
+    let migrated = details(&h, room);
+    assert_eq!(migrated["binding"]["target"]["name"], "existing");
+    assert_eq!(migrated["history"][0]["operation"], "upgrade");
+    assert_eq!(
+        h.send(room, "a", "hello", None)["decision"]["reply"],
+        "existing live"
+    );
+    h.post(
+        "/api/profiles/active",
+        json!({"room":room,"name":null,"version":1}),
+    )
+    .error_for_status()
+    .unwrap();
+    drop(h);
+    let h = Host::start(dir.path());
+    assert_eq!(h.info()["life"], state["life"]);
+    assert_eq!(details(&h, room)["binding"]["version"], 2);
+    assert!(h.info()["profiles"]["by_room"].get(room).is_none());
+}
+
+#[test]
+fn uncertain_model_calls_are_not_submitted_again_and_foreign_items_are_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let state = h.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    let other = h
+        .post(
+            "/api/rooms",
+            json!({"conversation":"source-private","direct":true}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let private = other["id"].as_str().unwrap();
+    h.send(
+        private,
+        "private",
+        "I will bring the private notebook.",
+        None,
+    );
+    let a = Endpoint::new("one");
+    let b = Endpoint::new("two");
+    a.install(&h, "one");
+    b.install(&h, "two");
+    activate_initial(&h, room, "one");
+    let mut invalid = request(&h, room, "two");
+    let items = details(&h, private)["evidence"].as_array().unwrap().clone();
+    assert!(!items.is_empty());
+    invalid["objects"] = json!([items[0]["pick"]]);
+    assert_eq!(
+        h.post(&format!("{}/reviews", path(room)), invalid).status(),
+        409
+    );
+    let preview = prepare(&h, room, &request(&h, room, "two"));
+    let api = format!("{}/reviews/{}", path(room), preview["id"].as_str().unwrap());
+    a.fail.store(true, Ordering::Release);
+    assert_eq!(h.post(&format!("{api}/run"), json!({})).status(), 502);
+    a.fail.store(false, Ordering::Release);
+    assert_eq!(h.post(&format!("{api}/run"), json!({})).status(), 409);
+    assert_eq!(
+        h.get(&api).json::<Value>().unwrap()["probes"][0]["uncertain"],
+        true
+    );
+    assert_eq!(h.post(&format!("{api}/activate"), json!({})).status(), 409);
+    assert_eq!((a.count(), b.count()), (1, 0));
+    assert_eq!(h.info()["profiles"]["by_room"][room], "one");
+    h.post("/api/logout", json!({})).error_for_status().unwrap();
+    let fresh = h.login(ADMIN);
+    assert_eq!(
+        h.client
+            .get(format!("{}{api}", h.url))
+            .header("cookie", fresh)
+            .send()
+            .unwrap()
+            .status(),
+        409
+    );
+}

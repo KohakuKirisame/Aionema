@@ -6,7 +6,7 @@ use aionema_life::Scope;
 use aionema_life::character::TraitKey;
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
-    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 7 {
+    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 8 {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -42,10 +42,13 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if version <= 5 {
         super::reflection::migrate(&tx)?;
-    } else if version > 7 {
+    } else if version > 8 {
         return Err(StoreError::Format);
     }
-    tx.pragma_update(None, "user_version", 7)?;
+    if version <= 7 {
+        super::binding::migrate(&tx)?;
+    }
+    tx.pragma_update(None, "user_version", 8)?;
     tx.commit()?;
     Ok(())
 }
@@ -167,7 +170,7 @@ pub(super) fn load_checkpoint(tx: &Transaction<'_>, revision: i64) -> Result<Sna
     Ledger::decode(&encoded.ok_or_else(|| fail("checkpoint does not exist"))?)
 }
 
-fn assemble(
+pub(super) fn assemble(
     frozen: &Snapshot,
     spec: &ResearchSpec,
     mask: &[Object],
@@ -269,10 +272,9 @@ pub(super) fn branch_spec(
         )
         .optional()?;
     let (session, mask) = row.ok_or_else(|| fail("branch is no longer authorized"))?;
-    Ok((
-        session_spec(tx, &session, state, at)?,
-        serde_json::from_str(&mask)?,
-    ))
+    let spec = session_spec(tx, &session, state, at)?;
+    super::binding::validate_branch(tx, state, branch, &spec, at)?;
+    Ok((spec, serde_json::from_str(&mask)?))
 }
 
 impl Ledger {
@@ -516,7 +518,7 @@ mod tests {
         let mut ledger = Ledger::create(&path, profile, &Timestamp(0), Gate::Relevant).unwrap();
         let checkpoint = ledger.checkpoint().unwrap();
         // Recreate the schema and JSON shape written by the released P0b store.
-        ledger.connection.execute_batch("DROP TABLE reflections; DROP TABLE erased_sources; DROP TABLE platform_ingress; DROP TABLE platform_media; DROP TABLE revoked_editor_logins; DROP TABLE scope_repairs; DROP TABLE catalog_bindings; DROP TABLE research_edits; DROP TABLE research_media; DROP TABLE chat_media; DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
+        ledger.connection.execute_batch("DROP TABLE model_reviews; DROP TABLE model_changes; DROP TABLE model_registry_import; DROP TABLE reflections; DROP TABLE erased_sources; DROP TABLE platform_ingress; DROP TABLE platform_media; DROP TABLE revoked_editor_logins; DROP TABLE scope_repairs; DROP TABLE catalog_bindings; DROP TABLE research_edits; DROP TABLE research_media; DROP TABLE chat_media; DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
           UPDATE life SET snapshot=json_remove(snapshot,'$.subject.character');
           UPDATE checkpoints SET snapshot=json_remove(snapshot,'$.subject.character'); PRAGMA user_version=1;").unwrap();
         drop(ledger);
@@ -530,6 +532,6 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 7);
+        assert_eq!(v, 8);
     }
 }

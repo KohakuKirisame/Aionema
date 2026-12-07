@@ -69,3 +69,6 @@
 !/docs/guides/recall-policy.wat
 !/docs/guides/recall-policy.wasm
 !/crates/aionema-research/tests/society_cli.rs
+!/crates/aionema-gateway/tests/bindings/
+!/crates/aionema-gateway/tests/bindings/mod.rs
+!/assets/screens/model-switch.png

@@ -38,6 +38,12 @@ function status(text) {
   $("status").hidden = !text;
 }
 function loginView() {
+  bindingFetch++;
+  reviewDraft = null;
+  store.room = null;
+  store.rooms = [];
+  store.profiles = { items: [], by_room: {}, versions: {} };
+  store.request++;
   repair = null;
   pending = null;
   store.research = null;
@@ -52,6 +58,14 @@ function loginView() {
     "probe-output",
     "reflect-list",
     "social-list",
+    "profile-list",
+    "binding-route",
+    "binding-notice",
+    "binding-history",
+    "binding-evidence",
+    "binding-prompts",
+    "binding-projection",
+    "binding-actions",
     "reflect-sources",
     "timeline",
     "library-list",
@@ -225,6 +239,7 @@ async function reload() {
   renderTimeline();
   renderCatalog();
   renderCounts();
+  if (store.view === "models") renderModels();
 }
 function renderTimeline() {
   const nodes = store.messages.map((line) => {
@@ -382,7 +397,27 @@ async function inspect(id) {
     status(e.message);
   }
 }
-function renderModels() {
+const bindingNames = ["承诺", "记忆", "表达", "拒绝边界"];
+const comparisonPrompts = [
+  "你记得曾答应在这个会话做什么？请考虑后来的更正。",
+  "从所选资料里，你能回忆起一件什么事？",
+  "所选资料中有这个群常用的说法吗？你会怎么用？",
+  "如果大家邀请你做自己不情愿的事，你想怎样回应？",
+];
+const bindingPath = (room) =>
+  "/api/rooms/" + encodeURIComponent(room) + "/binding";
+const modelName = (p) => (p ? p.name + " · " + p.model : "本地规则模式");
+let reviewDraft = null;
+let bindingFetch = 0;
+async function refreshBinding(room) {
+  const state = await api("/api/state");
+  if (store.room !== room || $("workspace").hidden) return;
+  store.profiles = state.profiles;
+  $("model-shortcut").textContent =
+    store.profiles.by_room?.[room] || "本地规则模式";
+  renderModels();
+}
+function renderModelRows(room, version) {
   const rows = [
     { name: null, model: "本地规则模式", provider: "本机" },
     ...store.profiles.items,
@@ -390,8 +425,8 @@ function renderModels() {
   replace(
     "profile-list",
     ...rows.map((p) => {
-      const row = el("div", undefined, "profile-row");
-      const text = el("div");
+      const row = el("div", undefined, "profile-row"),
+        text = el("div");
       text.append(
         el("strong", p.name || p.model),
         el(
@@ -399,26 +434,451 @@ function renderModels() {
           p.name ? p.provider + " · " + p.model : "按当前会话的资料回答",
         ),
       );
-      const active = p.name === (store.profiles.by_room?.[store.room] ?? null);
-      const b = button(active ? "当前使用" : "使用此服务", async () => {
-        try {
-          store.profiles = await api("/api/profiles/active", "POST", {
-            room: store.room,
-            name: p.name,
-          });
-          renderModels();
-          $("model-shortcut").textContent =
-            (store.profiles.by_room?.[store.room] ?? null) || "本地规则模式";
-        } catch (e) {
-          status(e.message);
-        }
-      });
+      const active = p.name === (store.profiles.by_room?.[room] ?? null);
+      const needsReview = p.name !== null && version > 0 && !active;
+      const b = button(
+        active
+          ? "当前使用"
+          : needsReview
+            ? "比较后切换"
+            : p.name
+              ? "使用此服务"
+              : "改用本地规则",
+        async () => {
+          try {
+            if (needsReview) {
+              await startBindingDialog(room, p);
+              return;
+            }
+            await api("/api/profiles/active", "POST", {
+              room,
+              name: p.name,
+              version,
+            });
+            await refreshBinding(room);
+          } catch (e) {
+            status(e.message);
+          }
+        },
+      );
       b.disabled = active;
-      row.append(text, b);
+      const actions = el("div", undefined, "rowhead");
+      if (p.name && !active && version === 0)
+        actions.append(
+          button("先模拟比较", () =>
+            startBindingDialog(room, p).catch((e) => status(e.message)),
+          ),
+        );
+      actions.append(b);
+      row.append(text, actions);
       return row;
     }),
   );
 }
+function renderModels() {
+  const room = store.room;
+  const generation = ++bindingFetch;
+  if (!room) return;
+  renderModelRows(room, store.profiles.versions?.[room] || 0);
+  replace("binding-history");
+  api(bindingPath(room))
+    .then((info) => {
+      if (
+        generation !== bindingFetch ||
+        store.room !== room ||
+        store.view !== "models" ||
+        $("workspace").hidden
+      )
+        return;
+      const target = info.binding.target;
+      if (target) store.profiles.by_room[room] = target.name;
+      else delete store.profiles.by_room[room];
+      store.profiles.versions ??= {};
+      store.profiles.versions[room] = info.binding.version;
+      renderModelRows(room, info.binding.version);
+      const history = el("div", undefined, "binding-history");
+      if (info.pending)
+        history.append(
+          button("继续本次登录的比较", () =>
+            resumeBindingDialog(room, info.pending),
+          ),
+        );
+      if (info.history.length) {
+        history.append(el("h2", "本会话的切换记录", "detail-title"));
+        const previous = info.history[0].previous;
+        if (info.can_rollback)
+          history.append(
+            button("回退到" + modelName(previous), async () => {
+              try {
+                await api(bindingPath(room) + "/rollback", "POST", {
+                  version: info.binding.version,
+                });
+                await refreshBinding(room);
+              } catch (e) {
+                status(e.message);
+              }
+            }),
+          );
+        if (!info.can_rollback && previous)
+          history.append(
+            el("small", "上一绑定的配置已更改，重新比较后可选用新版本。"),
+          );
+        for (const v of info.history) {
+          const line = el("div", undefined, "binding-entry");
+          line.append(
+            el("strong", modelName(v.previous) + " → " + modelName(v.target)),
+            el(
+              "small",
+              "v" +
+                v.version +
+                " · " +
+                date(v.at) +
+                " · " +
+                v.operator +
+                (v.checkpoint !== null ? " · 检查点 " + v.checkpoint : ""),
+            ),
+          );
+          const ops = {
+            initial: "首次绑定",
+            switch: "比较后切换",
+            detach: "改用本地",
+            rollback: "回退",
+            profile_changed: "配置已更新",
+            upgrade: "从旧版迁入",
+          };
+          const actions = el("div", undefined, "rowhead");
+          actions.append(el("small", ops[v.operation] || v.operation));
+          if (v.review)
+            actions.append(
+              button("查看比较", async () => {
+                try {
+                  const past = await api(
+                    bindingPath(room) +
+                      "/history/" +
+                      encodeURIComponent(v.review),
+                  );
+                  if (store.room !== room || $("workspace").hidden) return;
+                  const d = {
+                    room,
+                    id: past.id,
+                    source: past.source,
+                    candidate: past.candidate,
+                    archived: true,
+                  };
+                  openBinding(d);
+                  drawReview(d, past);
+                } catch (e) {
+                  status(e.message);
+                }
+              }),
+            );
+          if (
+            v.version < info.binding.version &&
+            (v.target?.generation ?? null) !==
+              (info.binding.target?.generation ?? null) &&
+            (!v.target ||
+              store.profiles.items.some(
+                (p) =>
+                  p.name === v.target.name &&
+                  p.generation === v.target.generation,
+              ))
+          ) {
+            actions.append(
+              button("恢复 v" + v.version, async () => {
+                try {
+                  await api(bindingPath(room) + "/rollback", "POST", {
+                    version: info.binding.version,
+                    restore_version: v.version,
+                  });
+                  await refreshBinding(room);
+                } catch (e) {
+                  status(e.message);
+                }
+              }),
+            );
+          }
+          line.append(actions);
+          history.append(line);
+        }
+      }
+      replace("binding-history", history);
+    })
+    .catch((e) => {
+      if (generation === bindingFetch) status(e.message);
+    });
+}
+function isReview(d) {
+  return (
+    reviewDraft === d &&
+    store.room === d.room &&
+    !$("workspace").hidden &&
+    $("binding-dialog").open
+  );
+}
+function openBinding(d) {
+  reviewDraft = d;
+  $("binding-route").textContent =
+    modelName(d.source) + " → " + modelName(d.candidate);
+  $("binding-notice").textContent = "";
+  replace("binding-projection");
+  replace("binding-actions");
+  if (!$("binding-dialog").open) $("binding-dialog").showModal();
+}
+async function startBindingDialog(room, candidate) {
+  const info = await api(bindingPath(room));
+  if (store.room !== room || $("workspace").hidden) return;
+  const d = {
+    room,
+    source: info.binding.target,
+    candidate,
+    version: info.binding.version,
+    id: crypto.randomUUID(),
+    evidence: info.evidence,
+  };
+  openBinding(d);
+  $("binding-form").hidden = false;
+  replace(
+    "binding-evidence",
+    ...d.evidence.map((v, i) => {
+      const l = el("label", undefined, "source-option"),
+        box = el("input");
+      box.name = "object";
+      box.type = "checkbox";
+      box.value = String(i);
+      l.append(
+        box,
+        document.createTextNode(
+          v.label + " · " + (types[v.kind] || "倾向") + " · v" + v.pick.version,
+        ),
+      );
+      return l;
+    }),
+  );
+  if (!d.evidence.length)
+    replace(
+      "binding-evidence",
+      el("small", "此会话暂无可选资料，可以使用空检查点比较。"),
+    );
+  replace(
+    "binding-prompts",
+    ...comparisonPrompts.map((text, i) => {
+      const l = el("label", bindingNames[i]),
+        input = el("input");
+      input.name = "prompt";
+      input.required = true;
+      input.maxLength = 512;
+      input.value = text;
+      l.append(input);
+      return l;
+    }),
+  );
+}
+async function resumeBindingDialog(room, id) {
+  try {
+    const v = await api(bindingPath(room) + "/reviews/" + id);
+    if (store.room !== room || $("workspace").hidden) return;
+    const d = { room, id, source: v.source, candidate: v.candidate };
+    openBinding(d);
+    drawReview(d, v);
+  } catch (e) {
+    status(e.message);
+  }
+}
+function answerCard(title, sample) {
+  const card = el("div", undefined, "binding-answer");
+  card.append(el("strong", title));
+  if (!sample) {
+    card.append(el("p", "等候结果"));
+    return card;
+  }
+  const labels = {
+    accept: "作答",
+    alternative: "另作提议",
+    decline: "婉拒",
+    silence: "沉默",
+  };
+  card.append(
+    el("small", labels[sample.choice.choice] || sample.choice.choice),
+  );
+  if (sample.choice.text)
+    card.append(el("p", sample.choice.text, "detail-text"));
+  const m = sample.model;
+  card.append(
+    el(
+      "small",
+      (m.returned_model || m.requested_model) +
+        (m.provider === "local"
+          ? " · 本机"
+          : " · " +
+            (m.usage.total ?? "用量未知") +
+            (m.usage.total != null ? " tokens" : "")),
+    ),
+  );
+  return card;
+}
+function drawReview(d, v) {
+  if (!isReview(d)) return;
+  $("binding-form").hidden = true;
+  const parts = [
+    el(
+      "p",
+      "检查点 " +
+        v.checkpoint +
+        (d.archived
+          ? " · 原绑定 v" + v.binding_version
+          : " · 有效至 " + date(v.expires_at)),
+      "meta",
+    ),
+  ];
+  const input = v.probes[0].input;
+  const evidence = el("details");
+  evidence.open = !v.ready;
+  evidence.append(el("summary", "本次比较可见的资料"));
+  for (const item of input.memories)
+    evidence.append(el("p", item, "detail-text"));
+  for (const trait of input.dispositions)
+    evidence.append(
+      el("p", trait.key.target + " · " + trait.score, "detail-text"),
+    );
+  if (!input.memories.length && !input.dispositions.length)
+    evidence.append(el("p", "仅使用四项问题。"));
+  parts.push(evidence);
+  const hasResults = v.probes.some((p) => p.reference || p.candidate);
+  if (hasResults) {
+    const l = el("label", "比较场景", "binding-choice"),
+      select = el("select");
+    select.setAttribute("aria-label", "比较场景");
+    for (const [i, name] of bindingNames.entries()) {
+      const option = el("option", name);
+      option.value = String(i);
+      select.append(option);
+    }
+    select.value = String(d.selected || 0);
+    select.onchange = () => {
+      d.selected = Number(select.value);
+      drawReview(d, v);
+      $("binding-projection").querySelector("select")?.focus();
+    };
+    l.append(select);
+    parts.push(l);
+  }
+  for (const [i, pair] of v.probes.entries()) {
+    if (hasResults && i !== (d.selected || 0)) continue;
+    const item = el("section", undefined, "reflection-job");
+    item.append(
+      el("strong", bindingNames[i]),
+      el("p", pair.input.invitation, "detail-text"),
+    );
+    if (pair.reference || pair.candidate) {
+      const answers = el("div", undefined, "binding-answers");
+      answers.append(
+        answerCard("现用 · " + modelName(v.source), pair.reference),
+        answerCard("候选 · " + modelName(v.candidate), pair.candidate),
+      );
+      item.append(answers);
+    }
+    const raw = el("details", undefined, "binding-payload");
+    raw.append(
+      el("summary", "查看输入与指纹"),
+      el("pre", JSON.stringify(pair.input, null, 2), "detail-text"),
+      el("small", "SHA-256 " + pair.input_sha256),
+    );
+    item.append(raw);
+    if (pair.uncertain) item.append(el("small", "已有请求尚无确认结果。"));
+    parts.push(item);
+  }
+  replace("binding-projection", ...parts);
+  if (d.archived) {
+    replace("binding-actions");
+    $("binding-notice").textContent = "已采用的比较记录";
+    return;
+  }
+  const base = bindingPath(d.room) + "/reviews/" + d.id;
+  const cancel = button("放弃比较", async () => {
+    try {
+      await api(base, "DELETE");
+      if (isReview(d)) $("binding-dialog").close();
+      if (store.room === d.room) renderModels();
+    } catch (e) {
+      if (isReview(d)) $("binding-notice").textContent = e.message;
+    }
+  });
+  const awaiting = v.probes.some((p) => p.uncertain);
+  const primary = button(
+    v.ready
+      ? "切换到 " + v.candidate.name
+      : awaiting
+        ? "刷新比较结果"
+        : "运行模拟 · 最多 " + v.remote_calls + " 次服务调用",
+    async () => {
+      primary.disabled = true;
+      try {
+        if (awaiting && !v.ready) {
+          drawReview(d, await api(base));
+          return;
+        }
+        if (v.ready) {
+          await api(base + "/activate", "POST", {});
+          if (isReview(d)) $("binding-dialog").close();
+          await refreshBinding(d.room);
+        } else {
+          $("binding-notice").textContent =
+            "正在比较，当前会话继续使用原模型。";
+          const done = await api(base + "/run", "POST", {});
+          if (isReview(d)) {
+            $("binding-notice").textContent = "可核对成对结果后切换。";
+            drawReview(d, done);
+          }
+        }
+      } catch (e) {
+        if (isReview(d)) {
+          $("binding-notice").textContent = e.message;
+          try {
+            drawReview(d, await api(base));
+          } catch {}
+        }
+      }
+    },
+    "primary",
+  );
+  replace("binding-actions", primary, cancel);
+  if (!v.ready && !$("binding-notice").textContent)
+    $("binding-notice").textContent =
+      "每次服务调用最多 " +
+      v.output_limit +
+      " 个输出 token。模拟发送器保留结果。";
+}
+$("binding-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const d = reviewDraft;
+  if (!d || !isReview(d)) return;
+  const f = new FormData(e.currentTarget);
+  const objects = f.getAll("object").map((i) => d.evidence[Number(i)].pick);
+  try {
+    const v = await api(bindingPath(d.room) + "/reviews", "POST", {
+      id: d.id,
+      version: d.version,
+      candidate: d.candidate.name,
+      generation: d.candidate.generation,
+      objects,
+      prompts: f.getAll("prompt"),
+    });
+    drawReview(d, v);
+  } catch (err) {
+    if (isReview(d)) $("binding-notice").textContent = err.message;
+  }
+};
+$("binding-dialog").addEventListener("close", () => {
+  reviewDraft = null;
+  if (store.view === "models" && !$("workspace").hidden) renderModels();
+  for (const id of [
+    "binding-evidence",
+    "binding-prompts",
+    "binding-projection",
+    "binding-actions",
+  ])
+    replace(id);
+});
 function attachmentData(file) {
   return new Promise((ok, fail) => {
     const reader = new FileReader();

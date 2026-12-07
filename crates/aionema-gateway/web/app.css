@@ -1021,3 +1021,67 @@ dialog::backdrop {
 #social-list button {
   margin-top: 8px;
 }
+
+#binding-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+#binding-dialog [hidden] {
+  display: none;
+}
+#binding-actions,
+.binding-history {
+  margin-top: 16px;
+}
+#binding-actions {
+  flex-wrap: wrap;
+}
+.binding-entry {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.binding-entry small,
+.binding-answer small {
+  display: block;
+  margin-top: 4px;
+}
+.binding-answers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.binding-answer {
+  padding: 10px;
+  background: var(--pale);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 560px) {
+  .binding-answers {
+    grid-template-columns: 1fr;
+  }
+}
+
+.binding-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 4px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.binding-choice select {
+  flex: 1;
+  min-width: 0;
+}
+
+.binding-payload {
+  margin-top: 10px;
+  font-size: 0.85rem;
+}
+.binding-payload pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.binding-payload small {
+  overflow-wrap: anywhere;
+}

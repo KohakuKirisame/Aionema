@@ -142,3 +142,5 @@ aionema-society --soak-stop study-week
 ```
 
 Use status or stop from a second terminal. Resume reopens the same lives after an interrupted process, reconciles uncertain receipts, and records missed slots and interrupted cycles. An explicit stop suspends both lives and ends the run. The report records observed process time, the longest gap between samples and whether the full requested window was observed continuously. The accelerated results above are reported separately from this measurement.
+
+To compare services on selected, authorized material from an actual room, use its operator console. The room keeps its active binding through the shadow run. An explicit switch and each rollback are recorded in binding history. [Room model comparison](providers.en.md#switch-model)

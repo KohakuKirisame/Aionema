@@ -852,6 +852,7 @@ fn network_users_can_retrieve_the_license_and_find_source_from_chat() {
     );
 }
 
+mod bindings;
 mod platforms;
 
 #[test]

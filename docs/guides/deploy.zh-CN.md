@@ -2,18 +2,18 @@
 
 [English](deploy.en.md) · [聊天指南](chat.zh-CN.md) · [给部署助手的 Prompt](deploy-prompt.zh-CN.md)
 
-升级已有部署至 alpha.3 前，先停止宿主并复制数据目录。alpha.3 首次打开时会将账本升级为第 7 版格式。回退至 alpha.2 或更早版本需要使用升级前的副本。
+已有部署升级至 alpha.5 前，先停止宿主并备份整个数据目录，包括 `life.db` 和 `console.db`。首次打开时，原生账本升级到 schema 8，旧会话所用的服务会绑定到对应的配置版本。回退旧版程序需使用升级前的副本。管理台里的模型回退沿用当前账本和消息。
 
 ## 一键启动包
 
-从官方预览版下载适配本机的压缩包及 `SHA256SUMS`。完整解压后运行启动器。每个包都包含聊天管理台、离线研究命令、AGPL 许可证、依赖声明和对应源码入口。[预览版下载](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4)
+从官方预览版下载适配本机的压缩包及 `SHA256SUMS`。完整解压后运行启动器。每个包都包含聊天管理台、离线研究命令、AGPL 许可证、依赖声明和对应源码入口。[预览版下载](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5)
 
-| 系统 | 0.1.0-alpha.4 文件名 | 启动器 | 默认数据目录 |
+| 系统 | 0.1.0-alpha.5 文件名 | 启动器 | 默认数据目录 |
 | --- | --- | --- | --- |
-| Windows x64 | `aionema-0.1.0-alpha.4-windows-x86_64.zip` | `Start Aionema.cmd` | `%LOCALAPPDATA%\Aionema` |
-| Apple 芯片 Mac | `aionema-0.1.0-alpha.4-macos-arm64.zip` | `Start Aionema.command` | `~/Library/Application Support/Aionema` |
-| Intel Mac | `aionema-0.1.0-alpha.4-macos-x86_64.zip` | `Start Aionema.command` | 同上 |
-| Linux x64 / ARM64 | `aionema-0.1.0-alpha.4-linux-x86_64.tar.gz` / `aionema-0.1.0-alpha.4-linux-arm64.tar.gz` | `./Start\ Aionema.sh` | `$XDG_DATA_HOME/aionema` 或 `~/.local/share/aionema` |
+| Windows x64 | `aionema-0.1.0-alpha.5-windows-x86_64.zip` | `Start Aionema.cmd` | `%LOCALAPPDATA%\Aionema` |
+| Apple 芯片 Mac | `aionema-0.1.0-alpha.5-macos-arm64.zip` | `Start Aionema.command` | `~/Library/Application Support/Aionema` |
+| Intel Mac | `aionema-0.1.0-alpha.5-macos-x86_64.zip` | `Start Aionema.command` | 同上 |
+| Linux x64 / ARM64 | `aionema-0.1.0-alpha.5-linux-x86_64.tar.gz` / `aionema-0.1.0-alpha.5-linux-arm64.tar.gz` | `./Start\ Aionema.sh` | `$XDG_DATA_HOME/aionema` 或 `~/.local/share/aionema` |
 
 Windows PowerShell 使用 `Get-FileHash -Algorithm SHA256 <压缩包>`，macOS 使用 `shasum -a 256 <压缩包>`，Linux 使用 `sha256sum <压缩包>`，对照 `SHA256SUMS` 中同名文件的值。这批桌面预览包提供 SHA-256 完整性校验，尚未使用发行者证书签名或 Apple 公证。
 
@@ -24,7 +24,7 @@ Windows PowerShell 使用 `Get-FileHash -Algorithm SHA256 <压缩包>`，macOS �
 准备 Docker、Compose 和 Git，在新目录中签出对应预览版并启动。
 
 ```sh
-git clone --branch v0.1.0-alpha.4 https://github.com/KohakuKirisame/Aionema.git
+git clone --branch v0.1.0-alpha.5 https://github.com/KohakuKirisame/Aionema.git
 cd Aionema
 docker compose up --build -d
 docker compose exec -T aionema aionema health
@@ -36,7 +36,7 @@ docker compose exec -T aionema aionema health
 
 ## 源码构建与数据
 
-下载包 `aionema-0.1.0-alpha.4-source.tar.gz` 包含对应提交、Cargo 锁文件、依赖源码和离线构建配置。安装 Rust 1.85 或更新版本与 C 编译器，解压进入源码根目录后运行以下命令。
+下载包 `aionema-0.1.0-alpha.5-source.tar.gz` 包含对应提交、Cargo 锁文件、依赖源码和离线构建配置。安装 Rust 1.85 或更新版本与 C 编译器，解压进入源码根目录后运行以下命令。
 
 ```sh
 cargo build --offline --locked --release --workspace --bins

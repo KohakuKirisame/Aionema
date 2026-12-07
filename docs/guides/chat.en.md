@@ -10,7 +10,7 @@ From a repository checkout, use Rust 1.85 or newer and a C compiler.
 cargo run --locked -p aionema-gateway --bin aionema -- serve
 ```
 
-Open [the local console](http://127.0.0.1:8787). On first launch the terminal prints a deployer token once. Paste it into the sign-in form. The **会话** view lets you send text and pictures to Aster. The built-in local rule mode can learn explicit definitions, repeated phrases, personal self-reports, promises and sticker usage. For free-form model responses, open **模型服务**, add a profile, save it and select **使用此服务**. Selection authorizes the profile for the current conversation. New rooms start in local mode, and replacing a profile clears its existing room bindings. Its credential stays in local service configuration outside the life archive.
+Open [the local console](http://127.0.0.1:8787). On first launch the terminal prints a deployer token once. Paste it into the sign-in form. The **会话** view lets you send text and pictures to Aster. The built-in local rule mode can learn explicit definitions, repeated phrases, personal self-reports, promises and sticker usage. For free-form model responses, open **模型服务**, add a profile, save it and select **使用此服务**. Selection authorizes the profile for the current conversation. New rooms start in local mode, and replacing a profile clears its existing room bindings. Its credential stays in local service configuration outside the life archive. Subsequent profile changes use a checkpoint comparison and an explicit switch. [Switch or restore a room model](providers.en.md#switch-model)
 
 Try saying `moonstep means a night walk`, then ask `What does moonstep mean?`. In **学习目录**, filter by slang, open the entry and inspect its source message and version. Share a small PNG, JPEG, GIF or WebP with a caption, then ask for that sticker. Images are limited to 2 MiB and 4096 pixels per side. Different conversations have separate catalogs. People are tied to the platform speaker ID in that scope, including people who share a display name.
 
@@ -60,7 +60,7 @@ Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use an
 
 ## Knowledge across conversations
 
-In preview 0.1.0-alpha.4, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
+In preview 0.1.0-alpha.5, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
 
 Open **学习目录 → 知识与关系** as an administrator. The source room lists what people actually said, including conflicting accounts, self-reports, observed images and later corrections. Switch the view to **跨会话判断** to see the item, version, destination, purpose and decision. The local policy considers relevant subjects, directed trust and the life’s current attitudes. Raw attachments and the source identity stay in the source room.
 

@@ -256,6 +256,7 @@ impl Ledger {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if scope.is_none() {
+            tx.execute("DELETE FROM research_sessions WHERE id IN (SELECT session FROM model_reviews WHERE login=?1 AND applied=0)",[&who.login])?;
             tx.execute(
                 "DELETE FROM revoked_editor_logins WHERE until<=unixepoch()",
                 [],

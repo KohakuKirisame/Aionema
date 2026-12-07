@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod attention;
+pub mod binding;
 pub mod chat;
 mod delivery;
 pub mod editor;
@@ -194,7 +195,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=7).contains(&version) {
+        if application != APPLICATION || !(1..=8).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -474,9 +475,18 @@ impl Ledger {
 
     /// Run inference outside the writer transaction. The state owner validates its result at commit.
     pub fn decide(&mut self, id: &str, clock: &impl Clock, model: &mut impl Model) -> Result<()> {
+        self.decide_with_binding(id, None, clock, model)
+    }
+    pub fn decide_with_binding(
+        &mut self,
+        id: &str,
+        expected: Option<i64>,
+        clock: &impl Clock,
+        model: &mut impl Model,
+    ) -> Result<()> {
         let mut base = self.snapshot()?;
         if base.attention.is_some() {
-            return self.decide_scheduled(id, clock, model);
+            return self.decide_scheduled(id, expected, clock, model);
         }
         base.active()?;
         base.check_time(clock.now())?;
@@ -484,6 +494,9 @@ impl Ledger {
             return Ok(());
         }
         let scope = base.event(id).ok_or(Error::InvalidEvent)?.scope.clone();
+        if expected.is_some_and(|n| n != base.subject.model_version(&scope)) {
+            return Err(StoreError::Stale);
+        }
         editor::writable(&self.connection, &scope, clock.now())?;
         base.subject.decide(id, clock, model)?;
         self.change(clock, "decision", |tx, state, at| {

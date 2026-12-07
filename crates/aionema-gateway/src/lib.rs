@@ -78,7 +78,9 @@ pub fn initialize(data: &Path, admin_token: Option<&str>) -> Result<Option<Strin
     if ledger.snapshot()?.lifecycle() == Lifecycle::Staged {
         ledger.transition(Lifecycle::Active, &WallClock)?;
     }
-    config::Settings::open(&config::Settings::path(data))?.bootstrap(admin_token)
+    let mut settings = config::Settings::open(&config::Settings::path(data))?;
+    settings.with_registry(&mut ledger, None, |_, _, _| Ok(()))?;
+    settings.bootstrap(admin_token)
 }
 
 pub struct LocalChat;

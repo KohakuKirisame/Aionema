@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.4** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.5** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -65,7 +65,7 @@ The south observer passes a watchword to the north observer. Later, the other ob
 
 **Research guide** — Replay the same events under both policies. Check which evidence entered the model, how many calls each policy made and which replies were delivered. [Reproduce the star-chart study](docs/guides/research.en.md)
 
-**Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Follow each new choice back to the model that made it and the usage its service reported. [Choose a model provider](docs/guides/providers.en.md)
+**Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Compare two services on the same checkpoint, switch one room, and return to an earlier binding with its conversation history intact. [Choose and compare model providers](docs/guides/providers.en.md#switch-model)
 
 The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Live group pilots and optional MaiBot agent import have separate release gates.
 

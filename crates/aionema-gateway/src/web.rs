@@ -1,6 +1,7 @@
 //! Loopback-first HTTP console and a separate, authenticated message adapter contract.
 
 use super::*;
+mod binding;
 mod platforms;
 mod reflection;
 mod research;
@@ -406,36 +407,49 @@ fn plan_chat(
     scope: &Scope,
     id: &str,
 ) -> Result<Option<Action>, HostError> {
-    if ledger
-        .snapshot()?
+    let state = ledger.snapshot()?;
+    let request_source = state
         .event(id)
-        .is_some_and(|e| matches!(e.text.trim(), "/source" | "/源码"))
-    {
-        struct Source;
-        impl Model for Source {
-            fn decide(&mut self, _: &Context) -> Result<Choice, String> {
-                Ok(Choice::Reply(crate::launch::chat_source_offer()))
+        .is_some_and(|e| matches!(e.text.trim(), "/source" | "/源码"));
+    if request_source || state.knowledge_feedback(id).is_some() {
+        let version = app
+            .settings()?
+            .with_registry(ledger, None, |_, _, ledger| {
+                Ok(ledger.snapshot()?.model_binding(scope)?.version)
+            })?;
+        if request_source {
+            struct Source;
+            impl Model for Source {
+                fn decide(&mut self, _: &Context) -> Result<Choice, String> {
+                    Ok(Choice::Reply(crate::launch::chat_source_offer()))
+                }
             }
+            ledger.decide_with_binding(id, Some(version), &WallClock, &mut Source)?;
+        } else {
+            ledger.decide_with_binding(id, Some(version), &WallClock, &mut LocalChat)?;
         }
-        ledger.decide(id, &WallClock, &mut Source)?;
-    } else if ledger.snapshot()?.knowledge_feedback(id).is_some() {
-        ledger.decide(id, &WallClock, &mut LocalChat)?;
-    } else if let Some(mut model) = app.settings()?.model(scope)? {
-        ledger.decide(id, &WallClock, &mut model)?;
     } else {
-        ledger.decide(id, &WallClock, &mut LocalChat)?;
+        let (version, model) = app.settings()?.bound_model(ledger, scope)?;
+        if let Some(mut model) = model {
+            ledger.decide_with_binding(id, Some(version), &WallClock, &mut model)?;
+        } else {
+            ledger.decide_with_binding(id, Some(version), &WallClock, &mut LocalChat)?;
+        }
     }
     Ok(ledger.snapshot()?.queued_action(id).cloned())
 }
 fn handoff(
+    app: &App,
     ledger: &mut Ledger,
     id: &str,
     sender: &mut impl Sender,
 ) -> Result<Option<DeliveryStatus>, HostError> {
-    let lease = ledger.acquire(config::now() + 60_000, &WallClock)?;
-    let sent = ledger.dispatch(id, &lease, &WallClock, sender);
-    ledger.release(&lease, &WallClock)?;
-    Ok(sent?)
+    app.settings()?.with_registry(ledger, None, |_, _, ledger| {
+        let lease = ledger.acquire(config::now() + 60_000, &WallClock)?;
+        let sent = ledger.dispatch(id, &lease, &WallClock, sender);
+        ledger.release(&lease, &WallClock)?;
+        Ok(sent?)
+    })
 }
 fn respond(
     app: &App,
@@ -445,7 +459,7 @@ fn respond(
     sender: &mut impl Sender,
 ) -> Result<Option<DeliveryStatus>, HostError> {
     if plan_chat(app, ledger, scope, id)?.is_some() {
-        handoff(ledger, id, sender)
+        handoff(app, ledger, id, sender)
     } else {
         Ok(ledger.delivery_status(id)?)
     }
@@ -511,31 +525,55 @@ struct SaveProfile {
 }
 async fn save_profile(
     State(app): State<App>,
+    Extension(who): Extension<EditorIdentity>,
     Json(x): Json<SaveProfile>,
 ) -> Result<Json<Value>, HostError> {
     let _turn = app.serial.clone().lock_owned().await;
     blocking(move || {
         let settings = app.settings()?;
-        settings.save_profile(&x.name, x.config, x.key)?;
+        settings.save_profile_as(&x.name, x.config, x.key, Some(&who))?;
         Ok(Json(settings.profiles()?))
     })
     .await
 }
 #[derive(Deserialize)]
 struct SelectProfile {
+    version: Option<i64>,
     room: String,
     name: Option<String>,
 }
 async fn select_profile(
     State(app): State<App>,
+    Extension(who): Extension<EditorIdentity>,
     Json(x): Json<SelectProfile>,
 ) -> Result<Json<Value>, HostError> {
     let _turn = app.serial.clone().lock_owned().await;
     blocking(move || {
         let settings = app.settings()?;
-        resolve(&app.ledger()?, &x.room)?;
-        settings.select(&x.room, x.name.as_deref())?;
-        Ok(Json(settings.profiles()?))
+        let mut ledger = app.ledger()?;
+        let scope = resolve(&ledger, &x.room)?;
+        settings.with_registry(&mut ledger, Some(&who), |_, registry, ledger| {
+            let old = ledger.snapshot()?.model_binding(&scope)?;
+            let target = x
+                .name
+                .as_ref()
+                .map(|n| {
+                    registry
+                        .get(n)
+                        .cloned()
+                        .ok_or(HostError::Bad("unknown profile"))
+                })
+                .transpose()?;
+            ledger.select_room_model(
+                &scope,
+                x.version.unwrap_or(old.version),
+                target,
+                &who.operator,
+                &WallClock,
+            )?;
+            Ok(())
+        })?;
+        Ok(Json(settings.profiles_for(&mut ledger)?))
     })
     .await
 }
@@ -665,6 +703,7 @@ pub fn router(app: App) -> Router {
         .route("/api/rooms/{room}/media/{digest}", get(media))
         .route("/api/profiles", post(save_profile))
         .route("/api/profiles/active", post(select_profile))
+        .merge(binding::routes())
         .merge(reflection::routes())
         .merge(social::routes())
         .merge(research::routes())

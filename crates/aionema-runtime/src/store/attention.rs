@@ -628,6 +628,7 @@ impl Ledger {
     pub(super) fn decide_scheduled(
         &mut self,
         id: &str,
+        expected: Option<i64>,
         clock: &impl Clock,
         model: &mut impl Model,
     ) -> Result<()> {
@@ -638,6 +639,10 @@ impl Ledger {
         let Some(topic) = base.attention.as_ref().and_then(|a| a.runnable(id, at)) else {
             return Ok(());
         };
+        let binding = base.subject.model_version(&topic.scope);
+        if expected.is_some_and(|v| v != binding) {
+            return Err(StoreError::Stale);
+        }
         let ctx = Attention::context(&base.subject, topic, at);
         super::editor::writable(&self.connection, &ctx.question.scope, at)?;
         let control = base.subject.control_feedback(id);
@@ -655,7 +660,8 @@ impl Ledger {
             state.active()?;
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
             let current = a.runnable(id, at).ok_or(StoreError::Stale)?;
-            if current.version != topic.version
+            if state.subject.model_version(&topic.scope) != binding
+                || current.version != topic.version
                 || Attention::context(&state.subject, current, at) != ctx
             {
                 return Err(StoreError::Stale);
@@ -728,7 +734,8 @@ impl Ledger {
             else {
                 return Ok(((), true));
             };
-            if super::editor::locked(tx, &ctx.question.scope, at)?
+            if state.subject.model_version(&ctx.question.scope) != binding
+                || super::editor::locked(tx, &ctx.question.scope, at)?
                 || state.lifecycle != Lifecycle::Active
                 || at >= a.topics[i].deadline
                 || Attention::context(&state.subject, &a.topics[i], at) != ctx

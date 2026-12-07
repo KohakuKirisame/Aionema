@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zipfile
 
 
@@ -36,6 +37,28 @@ class Console:
             "X-Aionema-Request": "console", "Content-Type": "application/json", "Origin": self.base})
         with self.client.open(req, timeout=8) as response:
             return json.load(response) if response.status != 204 else None
+
+    def verify_binding(self, room):
+        path = f"/api/rooms/{room}/binding"
+        for name in ("package-reference", "package-candidate"):
+            self.call("/api/profiles", {"name": name, "config": {
+                "provider": "openai_compatible", "model": name, "base_url": "http://127.0.0.1:1/v1"}})
+        self.call("/api/profiles/active", {"room": room, "name": "package-reference", "version": 0})
+        info = self.call(path)
+        candidate = next(p for p in self.call("/api/state")["profiles"]["items"] if p["name"] == "package-candidate")
+        pick = next(v["pick"] for v in info["evidence"] if v["label"] == "moonstep")
+        review = self.call(path + "/reviews", {
+            "id": str(uuid.uuid4()), "version": info["binding"]["version"],
+            "candidate": candidate["name"], "generation": candidate["generation"], "objects": [pick],
+            "prompts": ["Which commitment?", "What memory?", "What does moonstep mean?", "Would you accept?"]})
+        assert review["remote_calls"] == 8 and not review["ready"]
+        assert all("night walk" in str(pair["input"]["memories"]) for pair in review["probes"])
+        self.call(path + "/reviews/" + review["id"], method="DELETE")
+        self.call("/api/profiles/active", {"room": room, "name": None, "version": 1})
+        restored = self.call(path + "/rollback", {"version": 2})
+        assert restored["target"]["name"] == "package-reference"
+        self.call("/api/profiles/active", {"room": room, "name": None, "version": 3})
+        assert self.call(path)["binding"]["target"] is None
 
     def ready(self):
         for _ in range(120):
@@ -65,6 +88,8 @@ class Console:
             assert turn["delivery"]["delivered"] and len(turn["messages"]) == 2, turn
         items = self.call(f"/api/rooms/{room}/catalog")["items"]
         assert any(row["kind"] == "jargon" and row["detail"] == "a night walk" for row in items)
+        if seed:
+            self.verify_binding(room)
         return state["life"]
 
 

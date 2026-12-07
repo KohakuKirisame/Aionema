@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.4 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.5 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.5) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -36,6 +36,10 @@ Chat with Aster, teach it a group expression, or share a sticker. Open an entry 
 Change a phrase, a sticker or a memory on a checkpoint branch and inspect the next model input. A separate mainline repair shows the original and revised versions side by side before confirmation.
 
 **QQ 与 Telegram · Platform adapters.** QQ 的 OneBot v11 和 Telegram Bot API 接入都已通过本地协议验收。它们保留引用、媒体与平台回执，让群成员继续使用自己的聊天客户端。Both adapters have been exercised with local platform simulators. [中文接入说明](docs/guides/platforms.zh-CN.md) · [Platform guide](docs/guides/platforms.en.md)
+
+**换模型，延续对话。** 选一条承诺或一句黑话，让两个模型在同一检查点回答，再为当前会话选用其中一个。回到先前的模型，刚刚发生的聊天也保留在 Aster 的经历里。[模型切换指南](docs/guides/providers.zh-CN.md#switch-model)
+
+**Keep the conversation when the model changes.** Compare two services on the same promise or expression, then choose which one answers the room. Restoring an earlier binding preserves the messages Aster has received and sent. [Compare and switch](docs/guides/providers.en.md#switch-model)
 
 ## 星空下的约定 · A promise under the stars
 

@@ -44,6 +44,8 @@ pub enum Error {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Queued {
     #[serde(default)]
+    binding_version: i64,
+    #[serde(default)]
     expected_chat: Option<Vec<(String, u64)>>,
     #[serde(default)]
     expected_evidence: Option<Vec<String>>,
@@ -65,6 +67,8 @@ struct Queued {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subject {
     birth: Birth,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bindings: Vec<store::binding::RoomBinding>,
     #[serde(default = "social::legacy")]
     social: social::Social,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +96,7 @@ impl Subject {
     pub fn born(profile: BirthProfile, clock: &impl Clock, gate: Gate) -> Result<Self, Error> {
         Ok(Self {
             grants: None,
+            bindings: vec![],
             social: social::Social::default(),
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
@@ -506,6 +511,7 @@ impl Subject {
             self.outbox.insert(
                 id.to_owned(),
                 Queued {
+                    binding_version: self.model_version(&context.question.scope),
                     knowledge: context.knowledge.iter().map(|s| s.permit.clone()).collect(),
                     expected_chat,
                     expected_evidence,
@@ -538,6 +544,11 @@ impl Subject {
 
     fn block_delivery(&self, queued: &Queued, at: i64) -> Option<(Stage, Vec<String>)> {
         let id = &queued.action.question;
+        if self.event(id).is_none()
+            || self.model_version(&queued.action.scope) != queued.binding_version
+        {
+            return Some((Stage::EvidenceChanged, queued.evidence.clone()));
+        }
         if let Some(closed) = self.closed(id, at) {
             return Some(closed);
         }
