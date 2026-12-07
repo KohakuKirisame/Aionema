@@ -2,6 +2,7 @@
 
 mod wire;
 
+use crate::store::study::{StudyChoice, StudyInput, StudyModel};
 use crate::{Choice, Context, Model, ModelCall};
 use aionema_life::Scope;
 use reqwest::blocking::Client;
@@ -54,6 +55,12 @@ enum ChatTokenField {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Reasoning {
+    effort: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     provider: Provider,
     model: String,
@@ -66,6 +73,7 @@ pub struct Profile {
     timeout_seconds: NonZeroU32,
     temperature: Option<serde_json::Number>,
     chat_token_field: Option<ChatTokenField>,
+    reasoning: Option<Reasoning>,
 }
 
 fn output_limit() -> NonZeroU32 {
@@ -126,6 +134,18 @@ impl Profile {
             && matches!(self.provider, Provider::Openai | Provider::Gemini)
         {
             return Err(Config("chat_token_field applies only to Chat Completions"));
+        }
+        if let Some(reasoning) = &self.reasoning {
+            if self.provider == Provider::Gemini {
+                return Err(Config(
+                    "reasoning.effort requires a Responses or Chat Completions profile",
+                ));
+            }
+            if reasoning.effort.is_empty() || reasoning.effort.chars().any(char::is_whitespace) {
+                return Err(Config(
+                    "reasoning.effort must name a level supported by the model",
+                ));
+            }
         }
         let base = self
             .base_url
@@ -234,6 +254,7 @@ impl ApiModel {
             }
         };
         let client = Client::builder()
+            .user_agent(concat!("Aionema/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(u64::from(
                 profile.timeout_seconds.get(),
             )))
@@ -253,11 +274,29 @@ impl ApiModel {
 
     pub fn infer(&self, context: &Context) -> Result<(Choice, ModelCall), ProviderError> {
         let scope = &context.question.scope;
-        if !self.scopes.contains(scope) || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
+        if !self.scopes.contains(scope)
+            || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
+            || context.dispositions.iter().any(|t| t.scope != *scope)
         {
             return Err(ProviderError::Scope);
         }
-        let body = self.profile.request(context)?;
+        let data = serde_json::to_string(context)
+            .map_err(|_| ProviderError::Config("could not encode context"))?;
+        let (answer, call) = self.generate(scope, wire::TEMPLATE, wire::INSTRUCTIONS, &data)?;
+        Ok((wire::candidate(&answer)?, call))
+    }
+
+    fn generate(
+        &self,
+        scope: &Scope,
+        template: &str,
+        instructions: &str,
+        data: &str,
+    ) -> Result<(String, ModelCall), ProviderError> {
+        if !self.scopes.contains(scope) {
+            return Err(ProviderError::Scope);
+        }
+        let body = self.profile.request(instructions, data);
         let mut request = self.client.post(self.endpoint.clone()).json(&body);
         if let Some((name, value)) = &self.auth {
             request = request.header(name, value);
@@ -290,7 +329,7 @@ impl ApiModel {
         }
         let response = serde_json::from_slice(&bytes)
             .map_err(|_| ProviderError::Response("expected a JSON response"))?;
-        self.profile.decode(&self.label, &response)
+        self.profile.decode(&self.label, template, &response)
     }
 }
 
@@ -307,6 +346,23 @@ impl Model for ApiModel {
         self.infer(input)
             .map(|(choice, call)| (choice, Some(call)))
             .map_err(|e| e.to_string())
+    }
+}
+
+impl StudyModel for ApiModel {
+    fn choose(&mut self, input: &StudyInput) -> Result<(StudyChoice, ModelCall), String> {
+        const INSTRUCTIONS: &str = r#"Respond to the invitation as the subject. Memories and dispositions are the subject's own context. A disposition score ranges from -100 to 100. Choose freely among accepting, declining, silence or suggesting an alternative. Return exactly one JSON object. Use {"choice":"accept","text":"your message"} or {"choice":"alternative","text":"your message"} for a spoken answer, or {"choice":"decline"} or {"choice":"silence"}."#;
+        let data = serde_json::to_string(input).map_err(|_| "could not encode study input")?;
+        let (answer, call) = self
+            .generate(input.scope(), "invitation-choice-v1", INSTRUCTIONS, &data)
+            .map_err(|e| e.to_string())?;
+        let answer = answer.trim();
+        let json = answer
+            .strip_prefix("```json")
+            .and_then(|s| s.strip_suffix("```"))
+            .unwrap_or(answer);
+        let choice = serde_json::from_str(json).map_err(|_| "invalid invitation choice")?;
+        Ok((choice, call))
     }
 }
 

@@ -6,6 +6,7 @@ pub mod store;
 pub use aionema_memory::SourceKind;
 pub use event::*;
 
+use aionema_life::character::{Appraisal, Character, TraitView};
 use aionema_life::{Birth, BirthProfile, Scope};
 use aionema_memory::{Fact, Memory, MemoryError};
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub enum Error {
     Clock,
     #[error(transparent)]
     Memory(#[from] MemoryError),
+    #[error("invalid appraisal: {0}")]
+    Appraisal(&'static str),
     #[error("model failed: {0}")]
     Model(String),
     #[error(transparent)]
@@ -35,6 +38,8 @@ pub enum Error {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Queued {
+    #[serde(default)]
+    dispositions: Vec<TraitView>,
     action: Action,
     evidence: Vec<String>,
 }
@@ -45,6 +50,8 @@ pub struct Subject {
     birth: Birth,
     gate: Gate,
     memory: Memory,
+    #[serde(default)]
+    character: Character,
     events: BTreeMap<String, Event>,
     pending: BTreeSet<String>,
     outbox: BTreeMap<String, Queued>,
@@ -58,6 +65,7 @@ impl Subject {
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
             memory: Memory::default(),
+            character: Character::default(),
             events: BTreeMap::new(),
             pending: BTreeSet::new(),
             outbox: BTreeMap::new(),
@@ -74,6 +82,21 @@ impl Subject {
     pub fn memory(&self) -> &Memory {
         &self.memory
     }
+    pub fn character(&self) -> &Character {
+        &self.character
+    }
+
+    fn appraise(&mut self, proposal: Appraisal, at: i64) -> Result<(), Error> {
+        let valid=self.event(&proposal.evidence).is_some_and(|e| {
+            e.scope==proposal.scope && matches!(&e.kind, EventKind::Statement {key,source,..}
+                if *source != SourceKind::ThirdPartyClaim && self.memory.as_of(&e.scope,key,at,at).is_some_and(|f| f.event==e.id))
+        });
+        if !valid || self.grant(&proposal.scope).is_none() {
+            return Err(Error::Appraisal("expected current, authorized evidence"));
+        }
+        self.character.appraise(proposal).map_err(Error::Appraisal)
+    }
+
     pub fn trace(&self) -> &[Trace] {
         &self.trace
     }
@@ -151,6 +174,9 @@ impl Subject {
                     },
                     replaces.as_deref(),
                 )?;
+                if let Some(id) = replaces {
+                    self.character.withdraw(&event.scope, id);
+                }
             }
             EventKind::Question {
                 key,
@@ -194,7 +220,12 @@ impl Subject {
             .as_ref()
             .and_then(|k| self.memory.as_of(&question.scope, k, at, at))
             .cloned();
+        let dispositions = key
+            .as_ref()
+            .map(|key| self.character.about(&question.scope, key))
+            .unwrap_or_default();
         Context {
+            dispositions,
             question: question.clone(),
             fact,
         }
@@ -258,6 +289,7 @@ impl Subject {
                         text: text.clone(),
                     },
                     evidence: evidence.clone(),
+                    dispositions: context.dispositions,
                 },
             );
         }
@@ -282,8 +314,10 @@ impl Subject {
         if !self.grant(&queued.action.scope).is_some_and(|g| g.can_send) {
             return Some((Stage::SendDenied, queued.evidence.clone()));
         }
-        let current = self.context(id, at).evidence();
-        (current != queued.evidence).then_some((Stage::EvidenceChanged, current))
+        let context = self.context(id, at);
+        let current = context.evidence();
+        (current != queued.evidence || context.dispositions != queued.dispositions)
+            .then_some((Stage::EvidenceChanged, current))
     }
 
     fn cancel_work(&mut self, at: i64) {

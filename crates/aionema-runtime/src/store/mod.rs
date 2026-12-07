@@ -1,9 +1,11 @@
 //! Single-host SQLite ledger. Each database is authoritative for one native life.
 
 mod delivery;
+pub mod study;
 
 use super::{Birth, BirthProfile, Clock, Error, Event, Gate, Memory, Model, Subject, Trace};
 use aionema_life::LifeId;
+use aionema_life::character::{Appraisal, Character};
 use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
@@ -35,6 +37,8 @@ pub enum StoreError {
     Inactive,
     #[error("the current lease does not authorize this instance at the handoff time")]
     Lease,
+    #[error("research access denied: {0}")]
+    Research(&'static str),
     #[error("the revision changed during inference")]
     Stale,
 }
@@ -74,6 +78,9 @@ impl Snapshot {
     }
     pub fn memory(&self) -> &Memory {
         self.subject.memory()
+    }
+    pub fn character(&self) -> &Character {
+        self.subject.character()
     }
     pub fn trace(&self) -> &[Trace] {
         self.subject.trace()
@@ -165,19 +172,21 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || version != i64::from(FORMAT) {
+        if application != APPLICATION || !matches!(version, 1 | 2) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
     }
 
-    fn configure(connection: Connection) -> Result<Self> {
+    fn configure(mut connection: Connection) -> Result<Self> {
         connection.busy_timeout(Duration::from_secs(5))?;
         let mode: String = connection.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if mode != "wal" {
             return Err(StoreError::Wal);
         }
         connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        study::migrate(&mut connection)?;
         Ok(Self { connection })
     }
 
@@ -300,6 +309,7 @@ impl Ledger {
                 (Lifecycle::Staged | Lifecycle::Suspended, Lifecycle::Active) => {}
                 (Lifecycle::Active, Lifecycle::Suspended) => {
                     state.subject.cancel_work(at);
+                    tx.execute("UPDATE research_sessions SET active=0 WHERE active=1", [])?;
                     tx.execute("UPDATE life SET holder=NULL, expires=NULL", [])?;
                 }
                 (current, target) if current == target => return Ok(((), false)),
@@ -311,10 +321,27 @@ impl Ledger {
     }
 
     pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
-        self.change(clock, "observe", |_, state, at| {
+        self.change(clock, "observe", |tx, state, at| {
             state.active()?;
+            let superseded = match &event.kind {
+                super::EventKind::Statement { replaces, .. } => replaces.clone(),
+                _ => None,
+            };
             let changed = state.subject.observe(event, &Timestamp(at))?;
+            if changed {
+                if let Some(old) = superseded {
+                    study::invalidate(tx, &old)?;
+                }
+            }
             Ok((changed, changed))
+        })
+    }
+
+    pub fn appraise(&mut self, proposal: Appraisal, clock: &impl Clock) -> Result<()> {
+        self.change(clock, "appraisal", |_, state, at| {
+            state.active()?;
+            state.subject.appraise(proposal, at)?;
+            Ok(((), true))
         })
     }
 

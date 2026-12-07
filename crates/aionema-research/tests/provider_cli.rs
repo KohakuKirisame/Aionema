@@ -145,6 +145,9 @@ fn configured_profiles_drive_native_replay_over_their_http_protocol() {
         } else {
             profile["chat_token_field"] = json!("max_completion_tokens");
         }
+        if matches!(provider, "openai" | "openai_compatible") {
+            profile["reasoning"] = json!({"effort":"low"});
+        }
         let output = cli(&profile, "selected");
         assert!(
             output.status.success(),
@@ -165,6 +168,11 @@ fn configured_profiles_drive_native_replay_over_their_http_protocol() {
             assert_eq!(meta["profile"], "selected");
             assert_eq!(meta["returned_model"], "snapshot-1");
             assert_eq!(meta["requested_model"], "test-model");
+            if matches!(provider, "openai" | "openai_compatible") {
+                assert_eq!(meta["reasoning_effort"], "low");
+            } else {
+                assert!(meta.get("reasoning_effort").is_none());
+            }
             assert_eq!(meta["usage"], json!({"input":11,"output":4,"total":15}));
         }
         assert_eq!(decisions[0]["detail"]["choice"]["reply"], "API chart reply");
@@ -173,6 +181,20 @@ fn configured_profiles_drive_native_replay_over_their_http_protocol() {
         assert_eq!(requests.len(), 4);
         for (i, req) in requests.iter().enumerate() {
             let body = &req.body;
+            assert!(req.headers["user-agent"].starts_with("Aionema/"));
+            match provider {
+                "openai" => {
+                    assert_eq!(body["reasoning"], json!({"effort":"low"}));
+                    assert!(body.get("reasoning_effort").is_none());
+                }
+                "openai_compatible" => {
+                    assert_eq!(body["reasoning_effort"], "low");
+                    assert!(body.get("reasoning").is_none());
+                }
+                _ => assert!(
+                    body.get("reasoning").is_none() && body.get("reasoning_effort").is_none()
+                ),
+            }
             let data = match provider {
                 "openai" => {
                     assert_eq!(req.target, "/tenant/v1/responses");

@@ -39,4 +39,22 @@ cargo run --offline --locked -p aionema-research --bin aionema-ledger -- inspect
 
 出生时使用新的文件名。两个进程应报告相同的 LifeId，版本均为 5。查询有效时间 2，在记录时间 3 可见红图承诺，在记录时间 5 可见蓝图更正。该版本也存有原生检查点。存储契约测试覆盖了早期检查点重开、两个实例竞争、慢模型返回过时结果、租约过期，以及发送中断后的对账。[存储契约测试](../../crates/aionema-research/src/ledger_tests.rs)
 
+## 改变一段经历，再听一次回答
+
+Aster 喜欢私下唱歌，曾在公开表演时被观众取笑。一条带证据的评价形成了对公开演唱的负面态度。样本还记录了它对自主选择表演时机的重视。评分范围为 −100 至 100，单条经历的贡献上限为正负 20 点。采纳评价前，宿主会检查证据与当前版本。
+
+先查看同一检查点上的五个分支。此命令无需模型调用。
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-study -- --dry-run
+```
+
+完整组保留所选状态，三个干预组分别遮蔽经历、派生态度或两者，等长对照组遮蔽一条无关记忆。JSON 计划列出两个邀请措辞的证据版本、遮蔽项、输入大小与指纹。私聊历史和本地溯源信息只在研究者侧可见。
+
+用已配置的服务运行下列命令，五组各接受两种措辞，每个措辞独立采样两次，总计 20 次推理。发送器使用模拟回执。JSON 报告包含合成检查点、每次选择、模型身份、token 用量、回执、各组相对完整组的接受率差值及 Newcombe 95% 区间。用 `length_control` 核对服务实际返回的输入 token 数，每组结果对应这个模型在该样本上的四次观察。
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-study -- --api providers.local.json openai > singing-report.json
+```
+
 [接入自己的模型服务重新推理](providers.zh-CN.md)

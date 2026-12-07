@@ -78,6 +78,7 @@ fn only_granted_contexts_can_reach_an_http_provider() {
             },
         },
         fact: None,
+        dispositions: Vec::new(),
     };
     assert!(matches!(model.infer(&context), Err(ProviderError::Scope)));
     context.question.scope = group;
@@ -100,14 +101,14 @@ fn response_parts_usage_and_legacy_decisions_remain_distinct() {
     let openai = profile("openai");
     let body = json!({"status":"completed","output":[{"type":"message","role":"assistant","content":[
         {"type":"output_text","text":"{\"choice\":"},{"type":"output_text","text":"\"silence\"}"}]}]});
-    let (choice, meta) = openai.decode("test", &body).unwrap();
-    assert_eq!(choice, Choice::Silence);
+    let (choice, meta) = openai.decode("test", wire::TEMPLATE, &body).unwrap();
+    assert_eq!(wire::candidate(&choice).unwrap(), Choice::Silence);
     assert_eq!(meta.usage, TokenUsage::default());
     let mut refusal = body;
     refusal["output"][0]["content"] =
         json!([{"type":"refusal","refusal":"fixture provider refusal"}]);
     assert!(matches!(
-        openai.decode("test", &refusal),
+        openai.decode("test", wire::TEMPLATE, &refusal),
         Err(ProviderError::Refused)
     ));
     let old = json!({"stage":"decision","detail":{"choice":"decline","input_bytes":16}});

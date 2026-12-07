@@ -1,5 +1,7 @@
 //! Native identity, birth provenance and the subject's conversation boundaries.
 
+pub mod character;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

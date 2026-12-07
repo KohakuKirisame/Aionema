@@ -24,6 +24,8 @@ cp docs/guides/providers.example.json providers.local.json
 
 每份配置都可设置 `max_output_tokens`（默认每次 1024）、`timeout_seconds`（默认 60 秒）及可选的 `temperature`。使用固定采样设置的模型时省略温度。Chat Completions 默认通过 `max_tokens` 传递输出上限，若所选模型要求新字段，在配置中加入 `"chat_token_field": "max_completion_tokens"`。
 
+若所选模型支持推理强度，可在配置中加入 `"reasoning": {"effort":"low"}`。Responses 请求直接携带该对象，Chat Completions 用 `reasoning_effort` 传递同一档位。决策元数据记录请求的档位，各模型可用档位以服务端为准。
+
 ## 运行合成群聊
 
 ```sh

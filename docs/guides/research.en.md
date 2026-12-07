@@ -39,4 +39,22 @@ cargo run --offline --locked -p aionema-research --bin aionema-ledger -- inspect
 
 Use a fresh filename for birth. Both processes should report the same LifeId and revision 5. For effective time 2, the group knew the red-chart promise at recording time 3 and the blue correction at recording time 5. The ledger contains a checkpoint at that revision. The storage tests reopen earlier checkpoints and exercise two competing instances, stale model output, lease expiry and recovery after an interrupted handoff. [Storage contracts](../../crates/aionema-research/src/ledger_tests.rs)
 
+## Change one part of a life
+
+Aster enjoys singing in private. At a public performance, the crowd laughed. One scoped appraisal forms a negative attitude toward public singing. The fixture also records a value about choosing when to perform. Each experience contributes up to 20 signed points on a scale from −100 to 100. The host checks evidence and revision when accepting an appraisal.
+
+Inspect all five branches of one checkpoint before calling a model.
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-study -- --dry-run
+```
+
+The full arm retains every selected object. Three arms hide the experience, the derived attitude, or both. The length control hides an unrelated memory. The JSON plan shows the evidence versions, masks, input sizes and hashes for two invitations. Private history and local provenance stay outside every model input.
+
+To run the study with your configured service, use the following command. It makes 20 fresh calls across the five arms, two wordings and two repetitions. The sender is simulated. The JSON report includes the synthetic checkpoint, each sample, model identity, usage, delivery receipts, acceptance-rate differences against the full arm and Newcombe 95% intervals. Check `length_control` for actual input-token matches and interpret each arm as four observations of this model and fixture.
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-study -- --api providers.local.json openai > singing-report.json
+```
+
 [Run fresh inference with your model provider](providers.en.md)

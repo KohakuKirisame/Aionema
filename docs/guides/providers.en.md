@@ -24,6 +24,8 @@ Put the **name** of a local environment variable in `api_key_env` and set its va
 
 Each profile accepts `max_output_tokens` (default 1024 per call), `timeout_seconds` (default 60) and optional `temperature`. Omit temperature for models that fix their own sampling settings. Chat Completions sends the output cap as `max_tokens` by default. Set `"chat_token_field": "max_completion_tokens"` when the selected service or model requires it.
 
+To control reasoning on a supported model, add `"reasoning": {"effort":"low"}` to the profile. A Responses request carries that object directly. Chat Completions sends the same level as `reasoning_effort`. The decision metadata records the requested level. The service defines which levels each model supports.
+
 ## Run the synthetic conversation
 
 ```sh

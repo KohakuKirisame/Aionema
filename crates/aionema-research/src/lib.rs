@@ -1,5 +1,6 @@
 //! Offline experiments with native observations, a controlled clock and a simulated sender.
 
+pub mod singing;
 pub mod star_chart;
 
 use aionema_life::BirthProfile;

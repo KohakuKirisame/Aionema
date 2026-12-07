@@ -1,5 +1,6 @@
 //! Version one of the native observation and action contracts.
 
+use aionema_life::character::TraitView;
 use aionema_life::{LifeId, Scope};
 use aionema_memory::{Fact, SourceKind};
 use serde::{Deserialize, Serialize};
@@ -51,12 +52,19 @@ pub enum Gate {
 pub struct Context {
     pub question: Event,
     pub fact: Option<Fact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dispositions: Vec<TraitView>,
 }
 
 impl Context {
     pub fn evidence(&self) -> Vec<String> {
         let mut ids = vec![self.question.id.clone()];
         ids.extend(self.fact.iter().map(|f| f.event.clone()));
+        for id in self.dispositions.iter().flat_map(|t| &t.evidence) {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
         ids
     }
 }
@@ -74,6 +82,8 @@ pub enum Choice {
 /// Usage reported by the selected service. Missing counters stay unknown.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenUsage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input: Option<u64>,
     pub input: Option<u64>,
     pub output: Option<u64>,
     pub total: Option<u64>,
@@ -88,6 +98,8 @@ pub struct ModelCall {
     pub template: String,
     pub max_output_tokens: u32,
     pub temperature: Option<serde_json::Number>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     pub usage: TokenUsage,
 }
 

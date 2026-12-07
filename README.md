@@ -41,6 +41,12 @@ Aionema is an independent Rust platform for digital life research. If the same d
 - **私下的约定留在私聊。** 同一张星图出现在两段对话里。群聊回答引用群里的证据。<br>
   **Private promises stay private.** Two conversations mention the same chart. Only the group’s own evidence reaches the group reply.
 
+## 它还会唱吗？ · Would Aster still sing?
+
+从同一个检查点分出五条支线，各自听到同一句邀请。你能分别拿走被取笑的经历、由此形成的态度，或一段等长的无关记忆，再让模型重新选择。每次接受、拒绝、沉默和替代提议都有自己分支里的记录。
+
+Give five branches of one checkpoint the same invitation. Hide the experience of being laughed at, the attitude it formed, or an unrelated memory of equal length. Follow each fresh choice to the evidence the model could actually see.
+
 ## 从这里开始 · Start here
 
 | 想做什么 · What brings you here? | 简体中文 | English |

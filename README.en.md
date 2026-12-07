@@ -25,6 +25,10 @@ A month ago Aster promised to bring a red star chart, then corrected the color. 
 
 These are the beginnings of a research question. If the same digital mind had lived through something different, would it make the same choice?
 
+## Would Aster still sing?
+
+Aster likes to sing in private. Once, a crowd laughed. Ask it to sing again, this time in public. Five isolated branches let you hide the experience, the attitude it formed, both, or an unrelated memory. Compare fresh choices against the intact checkpoint. Each branch has its own record, and Aster’s original life keeps its history.
+
 ## Explore the preview
 
 **Chat companion guide** — Meet Aster in the synthetic group and give its memories a database you can open again. [Start with the conversation](docs/guides/chat.en.md)
