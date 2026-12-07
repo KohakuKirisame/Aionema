@@ -1,0 +1,36 @@
+<p align="center">
+  <a href="README.md">双语 · Bilingual</a> &nbsp; / &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; / &nbsp; <strong>English</strong>
+</p>
+
+<p align="center"><img src="assets/brand/aionema.svg" alt="A four-pointed star and two crossing orbits over a deep blue sky" width="960"></p>
+
+<h1 align="center">A I O N E M A &nbsp;·&nbsp; 恒 宇</h1>
+
+<p align="center"><strong>A life of its own.</strong><br>An independent Rust platform for digital life research.</p>
+
+<p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
+
+## A promise under the stars
+
+> “Who has the chart?”<br>
+> “I have the blue chart.”
+
+A month ago Aster promised to bring a red star chart, then corrected the color. Tonight nobody calls Aster by name. An attention policy that only listens for mentions lets the question pass. A policy that checks for a relevant promise picks it up. The corrected message reaches Aster, and a simulated reply goes back to the group.
+
+## What survives a conversation?
+
+- **An identity you can return to.** Close the database and reopen it in a new process. Aster has the same LifeId and can still trace both colors to the messages where they were recorded.
+- **A boundary around a confidence.** A private chat contains a different arrangement about the same chart. The group answer draws on the group’s own history.
+- **A reason for silence.** The trace tells you when Aster declined, when someone else answered first and when the platform never delivered the question.
+
+These are the beginnings of a research question. If the same digital mind had lived through something different, would it make the same choice?
+
+## Explore the preview
+
+**Chat companion guide** — Meet Aster in the synthetic group and give its memories a database you can open again. [Start with the conversation](docs/guides/chat.en.md)
+
+**Research guide** — Replay the same events under both policies. Check which evidence entered the model, how many calls each policy made and which replies were delivered. [Reproduce the star-chart study](docs/guides/research.en.md)
+
+P0b runs locally with synthetic events, fixed model choices and a simulated sender. Online chat and optional MaiBot agent import are planned integrations.
+
+[Documentation](docs/README.md) · [Source](crates) · [Give feedback](https://github.com/KohakuKirisame/Aionema/issues)

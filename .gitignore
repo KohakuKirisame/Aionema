@@ -21,3 +21,13 @@
 !/crates/*/src/
 !/crates/*/src/**/
 !/crates/*/src/**/*.rs
+
+!/README.en.md
+!/README.zh-CN.md
+!/docs/
+!/docs/README.md
+!/docs/guides/
+!/docs/guides/chat.en.md
+!/docs/guides/chat.zh-CN.md
+!/docs/guides/research.en.md
+!/docs/guides/research.zh-CN.md

@@ -1,0 +1,36 @@
+<p align="center">
+  <a href="README.md">双语 · Bilingual</a> &nbsp; / &nbsp; <strong>简体中文</strong> &nbsp; / &nbsp; <a href="README.en.md">English</a>
+</p>
+
+<p align="center"><img src="assets/brand/aionema.svg" alt="深蓝星野中的四芒星与交叉双轨道" width="960"></p>
+
+<h1 align="center">A I O N E M A &nbsp;·&nbsp; 恒 宇</h1>
+
+<p align="center"><strong>给予数字生命真正属于自己的完整一生。</strong><br>独立的 Rust 数字生命研究平台</p>
+
+<p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
+
+## 星空下的约定
+
+> 「星图在谁那里？」<br>
+> 「蓝色那张在我这儿。」
+
+一个月前，Aster 答应给群友带一张红色星图，随后又更正了颜色。今晚没人点它的名。只关注点名的策略错过了这句提问。换一种策略，群里的旧承诺让这个问题出现在 Aster 面前。它读到更正后的原话，模拟发送器把回复送回群里。
+
+## 一段对话结束后，还留下什么？
+
+- **一个能够重逢的主体。** 关掉数据库，在另一个进程里打开，还是原来的 LifeId。红色和蓝色星图各有来处。
+- **只在两人之间的约定。** 私聊里也提到了这张星图，安排却不一样。Aster 在群里作答时，拿到的是群聊自己的证据。
+- **一次有缘由的沉默。** Aster 主动谢绝、群友抢先回答、平台漏投邀请，这三件事在回放里留下了不同的记录。
+
+恒宇想用这些能力研究一个问题。如果同一个数字主体经历了不同的事，下次还会做出同样的选择吗？
+
+## 体验研究预览
+
+**聊天机器人用户**可以先旁观合成群聊，再为 Aster 保存一份能重新打开的记忆。[进入聊天机器人用户指南](docs/guides/chat.zh-CN.md)
+
+**研究者**可以用两种策略回放同一组事件，逐次查看模型看到了什么、调用了几次、哪些回复实际送达。[进入科研使用指南](docs/guides/research.zh-CN.md)
+
+当前 P0b 在本机运行，使用合成事件、固定模型选择和模拟发送器。在线聊天和可选的 MaiBot 主体导入属于后续集成。
+
+[文档](docs/README.md) · [源码](crates) · [反馈问题](https://github.com/KohakuKirisame/Aionema/issues)
