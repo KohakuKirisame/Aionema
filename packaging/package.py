@@ -152,8 +152,9 @@ def binary(output, platform, target, bin_dir):
         bundle = output / (name + (".zip" if windows or apple else ".tar.gz"))
         if windows or apple:
             with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-                for file in sorted(folder.iterdir()):
-                    archive.write(file, name + "/" + file.name)
+                for file in sorted(folder.rglob("*")):
+                    if file.is_file():
+                        archive.write(file, file.relative_to(folder.parent).as_posix())
         else:
             with tarfile.open(bundle, "w:gz", compresslevel=5) as archive:
                 archive.add(folder, arcname=name)
