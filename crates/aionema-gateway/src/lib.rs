@@ -49,10 +49,7 @@ pub fn default_scope() -> Scope {
     }
 }
 pub fn room_id(scope: &Scope) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(scope).expect("serializable scope"))
-    )
+    aionema_runtime::social::room_key(scope)
 }
 pub fn life_path(data: &Path) -> PathBuf {
     data.join("life.db")
@@ -116,6 +113,26 @@ impl Model for LocalChat {
                     digest: m.digest.clone(),
                     text: String::new(),
                 });
+            }
+            if let Some(k) = c.knowledge.first() {
+                let v = &k.view.proposition;
+                let prefix = match k.view.expression {
+                    aionema_runtime::social::Decision::Retell if text.is_ascii() => {
+                        "I heard this, but haven't verified it. "
+                    }
+                    aionema_runtime::social::Decision::Retell => "我听过这个说法，还没核实。",
+                    _ => "",
+                };
+                if !view
+                    .learned
+                    .iter()
+                    .any(|e| lower.contains(&e.label.to_lowercase()))
+                {
+                    return Ok(Choice::Reply(format!(
+                        "{prefix}{} · {}",
+                        v.topic, v.content
+                    )));
+                }
             }
             let preferred = if ["口头禅", "catchphrase"].iter().any(|q| lower.contains(q)) {
                 Some(LearnedKind::Expression)

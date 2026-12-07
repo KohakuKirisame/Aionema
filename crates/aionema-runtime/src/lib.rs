@@ -2,6 +2,7 @@
 
 mod dialogue;
 mod event;
+pub mod social;
 pub use aionema_memory::learning::{Hint, Kind as LearnedKind, Learned, MediaRef};
 pub mod provider;
 pub mod store;
@@ -53,6 +54,8 @@ struct Queued {
     deadline: Option<i64>,
     #[serde(default)]
     dispositions: Vec<TraitView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    knowledge: Vec<social::Use>,
     action: Action,
     evidence: Vec<String>,
 }
@@ -61,6 +64,8 @@ struct Queued {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subject {
     birth: Birth,
+    #[serde(default = "social::legacy")]
+    social: social::Social,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grants: Option<Vec<aionema_life::Grant>>,
     gate: Gate,
@@ -84,6 +89,7 @@ impl Subject {
     pub fn born(profile: BirthProfile, clock: &impl Clock, gate: Gate) -> Result<Self, Error> {
         Ok(Self {
             grants: None,
+            social: social::Social::default(),
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
             memory: Memory::default(),
@@ -142,6 +148,7 @@ impl Subject {
     }
 
     fn log(&mut self, at: i64, id: &str, stage: Stage, evidence: Vec<String>) {
+        self.social_receipt(at, id, &stage);
         self.trace.push(Trace {
             at,
             event: id.to_owned(),
@@ -221,15 +228,19 @@ impl Subject {
                 deadline,
                 ..
             } => {
+                let control = event.text.trim_start().starts_with("/knowledge");
                 let relevant = self.gate == Gate::Relevant
-                    && self
+                    && (self
                         .library
-                        .invitation(&event.scope, &event.speaker, &event.text, &id);
-                self.learn_observation(&event, display, media.as_ref(), at);
+                        .invitation(&event.scope, &event.speaker, &event.text, &id)
+                        || self.cross_invitation(&event, at));
+                if !event.text.trim_start().starts_with("/knowledge") {
+                    self.learn_observation(&event, display, media.as_ref(), at);
+                }
                 if nominate {
                     let stage = if at >= *deadline {
                         Stage::Expired
-                    } else if *addressed || self.gate == Gate::Relevant && relevant {
+                    } else if *addressed || control || relevant {
                         self.pending.insert(id.clone());
                         Stage::Nominated
                     } else {
@@ -289,6 +300,7 @@ impl Subject {
             }
             _ => {}
         }
+        self.social_observe(&event, at);
         self.events.insert(id.clone(), event);
         self.log(at, &id, Stage::Observed, vec![id.clone()]);
         if let Some((stage, evidence)) = nomination {
@@ -339,7 +351,14 @@ impl Subject {
             }
         });
         let consolidated = self.recall_extracts(&question.scope, &question.text);
+        let knowledge = self
+            .consider_knowledge(question, at)
+            .into_iter()
+            .filter(|v| v.permit.decision.permits())
+            .take(3)
+            .collect();
         Context {
+            knowledge,
             consolidated,
             chat,
             related: vec![],
@@ -389,7 +408,16 @@ impl Subject {
         let context = self.context(id, at);
         let evidence = context.evidence();
         let input_bytes = serde_json::to_vec(&context)?.len();
-        let plan = model.plan(&context).map_err(Error::Model)?;
+        let plan = if let Some(reply) = self.control_feedback(id) {
+            DecisionPlan {
+                choice: Choice::Reply(reply.into()),
+                model: None,
+                learning: vec![],
+                knowledge: None,
+            }
+        } else {
+            model.plan(&context).map_err(Error::Model)?
+        };
         self.validate_plan(&plan, &context)?;
         let finished = clock.now();
         if finished < at {
@@ -421,9 +449,24 @@ impl Subject {
             choice,
             model: model_call,
             learning,
+            knowledge,
         } = decision;
         let media = self.chosen_media(&choice, &context);
-        self.apply_hints(&context.question, &learning, at);
+        if context.knowledge.is_empty() && self.control_feedback(id).is_none() {
+            self.apply_hints(&context.question, &learning, at);
+            self.save_candidate(&context.question, knowledge);
+        }
+        let mut allowed = 0;
+        for mut selection in self.consider_knowledge(&context.question, at) {
+            if selection.permit.decision.permits() {
+                allowed += 1;
+                if allowed > 3 {
+                    selection.permit.decision = social::Decision::Defer;
+                    selection.permit.reason = "turn_capacity".into();
+                }
+            }
+            self.social.uses.push(selection.permit);
+        }
         let evidence = context.evidence();
         let (expected_chat, expected_evidence) = if context.chat.is_some() {
             let mut fresh = self.context(id, at);
@@ -444,6 +487,7 @@ impl Subject {
             self.outbox.insert(
                 id.to_owned(),
                 Queued {
+                    knowledge: context.knowledge.iter().map(|s| s.permit.clone()).collect(),
                     expected_chat,
                     expected_evidence,
                     decision_cursor: self.trace.len(),
@@ -521,6 +565,11 @@ impl Subject {
                 .expected_evidence
                 .as_deref()
                 .unwrap_or(&queued.evidence)
+            || context
+                .knowledge
+                .iter()
+                .map(|s| &s.permit)
+                .ne(&queued.knowledge)
             || context.dispositions != queued.dispositions
             || queued.expected_chat.as_ref().is_some_and(|expected| {
                 context.chat.as_ref().is_none_or(|c| {

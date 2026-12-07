@@ -4,6 +4,7 @@ use super::*;
 mod platforms;
 mod reflection;
 mod research;
+mod social;
 use aionema_runtime::store::chat::{ChatInput, MAX_MEDIA};
 use aionema_runtime::store::editor::EditorIdentity;
 use aionema_runtime::store::{DeliveryStatus, ReceiptLookup};
@@ -417,6 +418,8 @@ fn plan_chat(
             }
         }
         ledger.decide(id, &WallClock, &mut Source)?;
+    } else if ledger.snapshot()?.knowledge_feedback(id).is_some() {
+        ledger.decide(id, &WallClock, &mut LocalChat)?;
     } else if let Some(mut model) = app.settings()?.model(scope)? {
         ledger.decide(id, &WallClock, &mut model)?;
     } else {
@@ -663,6 +666,7 @@ pub fn router(app: App) -> Router {
         .route("/api/profiles", post(save_profile))
         .route("/api/profiles/active", post(select_profile))
         .merge(reflection::routes())
+        .merge(social::routes())
         .merge(research::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), admin));
     Router::new()

@@ -57,3 +57,22 @@ Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use an
 [Run fresh inference with your model provider](providers.en.md)
 
 [Native QQ and Telegram adapters](platforms.en.md)
+
+## Knowledge across conversations
+
+In preview 0.1.0-alpha.3, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
+
+Open **学习目录 → 知识与关系** as an administrator. The source room lists what people actually said, including conflicting accounts, self-reports, observed images and later corrections. Switch the view to **跨会话判断** to see the item, version, destination, purpose and decision. The local policy considers relevant subjects, directed trust and the life’s current attitudes. Raw attachments and the source identity stay in the source room.
+
+The **本会话知识的跨会话使用方式** selector controls this room as a source. The default is autonomous judgment. In strict mode the original speaker must authorize each item, destination and purpose. Administrators can revoke a destination and purpose in **跨会话判断** or **共享授权**.
+
+| Chat command | Where and when to send it |
+| --- | --- |
+| `/knowledge room` | In the destination, to obtain its exact room code. |
+| `/knowledge item` | In the source conversation, to retrieve the ID of your latest item. |
+| `/knowledge allow ITEM ROOM explain` | In the source conversation, to permit using that version to explain a term in the named room for 24 hours. Use `answer` for answering a question. |
+| `/knowledge hold ITEM` | In the source conversation, to keep your item local. |
+
+On QQ and Telegram, replying to your original incoming message lets you use `reply` in place of `ITEM`. An explicit keep-private request also sets a local boundary. Use the command to identify an exact message. A platform recall invalidates its future use. In a threaded platform conversation, reply to your own message with `Correction: …` to attach a replacement. A grant for the old version ends with the change.
+
+The local policy extracts short topic–value statements in English and Chinese. A source-authorized model can propose a grounded topic and value from an original clause. Every delivered statement remains available in the source knowledge view, including material without a usable cross-room proposition.

@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.2 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.2) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.3 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -49,7 +49,11 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 
 ## 睡醒后，能找回什么？
 
-P3 主线源码已提供反思作业。一份作业可以整理群里的旧承诺，也可以探讨反事实、想象一种场景，或写下自传叙述。普通召回使用仍有效、能够回到原话的摘录。来源发生更正，依赖它的反思结果也随之失效。
+一份作业可以整理群里的旧承诺，也可以探讨反事实、想象一种场景，或写下自传叙述。普通召回使用仍有效、能够回到原话的摘录。来源发生更正，依赖它的反思结果也随之失效。
+
+## 一句听来的话能走多远？
+
+在私聊告诉 Aster「潮灯是指值夜结束的信号」，再到另一个群里问它潮灯的含义。Aster 可以注明这是听来的说法，也可以选择保留。管理台提供「知识与关系」，管理员可以循着一次判断找到原消息，也能看它对下一条消息的预测是否应验。
 
 ## 体验研究预览
 

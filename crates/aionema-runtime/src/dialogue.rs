@@ -149,6 +149,9 @@ impl Subject {
             let EventKind::Message { display, media, .. } = &e.kind else {
                 continue;
             };
+            if before.is_some() && e.text.trim_start().starts_with("/knowledge") {
+                continue;
+            }
             match &row.stage {
                 Stage::Observed => lines.push(DialogueLine {
                     event: e.id.clone(),
@@ -164,6 +167,9 @@ impl Subject {
                     replies.insert(&e.id, choice);
                 }
                 Stage::Receipt(Receipt::Delivered(_)) => {
+                    if before.is_some() && self.used_elsewhere(&e.id) {
+                        continue;
+                    }
                     if let Some(choice) = replies.remove(&e.id) {
                         if let Some(text) = choice.message() {
                             let media = match choice {

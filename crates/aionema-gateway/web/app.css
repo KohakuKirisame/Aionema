@@ -1012,3 +1012,12 @@ dialog::backdrop {
 .section-head .rowhead {
   flex-wrap: wrap;
 }
+
+#social-list .detail-text {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+#social-list button {
+  margin-top: 8px;
+}

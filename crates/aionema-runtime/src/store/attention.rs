@@ -234,11 +234,13 @@ impl Attention {
                 deadline,
                 ..
             } => {
+                let control = e.text.trim_start().starts_with("/knowledge");
                 let found = self.policy == Policy::Relevant
-                    && subject
+                    && (subject
                         .library
-                        .invitation(&e.scope, &e.speaker, &e.text, &e.id);
-                (*addressed, found, *deadline, None)
+                        .invitation(&e.scope, &e.speaker, &e.text, &e.id)
+                        || subject.cross_invitation(&e, at));
+                (*addressed || control, found, *deadline, None)
             }
             EventKind::Chat => (false, false, at.saturating_add(self.limits.window_ms), None),
         };
@@ -254,7 +256,14 @@ impl Attention {
         }
         let existing = self.topics.iter().position(|topic| match follow {
             Some(id) => related(topic, id),
-            None => e.scope.topic.is_some() && e.scope == topic.scope,
+            None => {
+                e.scope.topic.is_some()
+                    && e.scope == topic.scope
+                    && !e.text.trim_start().starts_with("/knowledge")
+                    && !subject
+                        .event(&topic.root)
+                        .is_some_and(|v| v.text.trim_start().starts_with("/knowledge"))
+            }
         });
         if let Some(i) = existing {
             let topic = &mut self.topics[i];
@@ -623,7 +632,15 @@ impl Ledger {
         };
         let ctx = Attention::context(&base.subject, topic, at);
         super::editor::writable(&self.connection, &ctx.question.scope, at)?;
-        let quote = model.token_quote(&ctx).map_err(Error::Model)?;
+        let control = base.subject.control_feedback(id);
+        let quote = if control.is_some() {
+            TokenQuote {
+                input: 0,
+                max_output: 0,
+            }
+        } else {
+            model.token_quote(&ctx).map_err(Error::Model)?
+        };
         let nonce = Uuid::new_v4().simple().to_string();
         let reservation = self.change(clock, "reserve_model", |tx, state, at| {
             super::editor::writable(tx, &ctx.question.scope, at)?;
@@ -653,7 +670,17 @@ impl Ledger {
         let Some((charged_day, reserved)) = reservation else {
             return Ok(());
         };
-        let generated = model.plan(&ctx).and_then(|p| {
+        let generated = if let Some(reply) = control {
+            Ok(crate::DecisionPlan {
+                choice: Choice::Reply(reply.into()),
+                model: None,
+                learning: vec![],
+                knowledge: None,
+            })
+        } else {
+            model.plan(&ctx)
+        }
+        .and_then(|p| {
             base.subject
                 .validate_plan(&p, &ctx)
                 .map(|_| p)

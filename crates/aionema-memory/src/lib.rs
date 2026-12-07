@@ -1,5 +1,6 @@
 //! Scoped, versioned statements with their original evidence.
 
+pub mod knowledge;
 pub mod learning;
 pub mod reflection;
 

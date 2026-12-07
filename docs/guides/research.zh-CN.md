@@ -95,3 +95,9 @@ cargo run --locked -p aionema-research --bin aionema-reflect
 部署机上的 `aionema erase-event ROOM_ID EVENT_ID LIFE_ID` 会永久擦除所选证据、受影响的事实历史、派生记录与检查点。请核对三个标识再执行。账本保留散列墓碑防止旧消息重投，并报告 SQLite WAL 清理状态。已导出的副本及外部备份须在相应存储端另行处理。
 
 [接入自己的模型服务重新推理](providers.zh-CN.md)
+
+## 复核社会关系与世界预测
+
+运行 `cargo test --locked -p aionema-runtime store::social::tests` 验证消息更正、版本复核、跨会话擦除及从第 6 版账本升级。运行 `cargo test --locked -p aionema-gateway --test console` 验证授权消息、模型实际收到的字段、严格同意、重启和多模态反馈。实验使用临时账本、本地模型服务和模拟平台投递。
+
+「知识与关系」保留关系方向和平台、账号、成员编号。信任、亲近、熟悉度分别保存证据。当发言人承诺「我下一条发图」，可以用这位发言人接下来实际发来的图文检验预测。其他账号或成员发图不会产生验证结果。对外动作另有送达预测，平台确认后才将未知回执记作送达。管理员还可以基于某条观测，预测该成员下一条消息的类型。到期未收到对应观测，结果保持未知。

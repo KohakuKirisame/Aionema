@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.2 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.3 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.2) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -73,11 +73,17 @@ A follow-up about the chart belongs to the same conversation. Aster can consider
 
 ## 睡眠中的记忆 · Memory during sleep
 
-P3 主线源码 · Available in the P3 source on `main`.
+随本版提供 · Included in this preview.
 
 反思作业可以整理有来源的原话，也可以提出假设、想象或自传叙述。主线只会按当前来源取回核验过的摘录。撤回证据后，相关作业和派生索引会失效。
 
 Aster can revisit a promise while asleep. An extract can be recalled with its source. A counterfactual or imagined scene stays in its own record. Background work can be cancelled while it is running.
+
+## 一句听来的话能走多远？ · Where can a claim travel?
+
+在私聊告诉 Aster「潮灯是指值夜结束的信号」，再到群里问潮灯的含义。Aster 会判断是否转述，能注明这只是听来的说法。管理员可在「知识与关系」查看出处、决定理由，以及一项预测后来有没有应验。
+
+Tell Aster what a tide lantern means in a private conversation. Ask about it in a group. Aster can carry the meaning across, qualify what it heard or keep it to itself. Open the knowledge view to follow the decision back to the original observation.
 
 ## 从这里开始 · Start here
 

@@ -181,6 +181,7 @@
               <h1 id="library-title">学习目录</h1>
             </div>
             <div class="rowhead">
+              <button id="social-open" type="button">知识与关系</button>
               <button id="reflect-open" type="button">反思作业</button
               ><button id="research-start" type="button">开启研究模式</button>
             </div>
@@ -235,6 +236,33 @@
         </section>
       </main>
     </div>
+    <dialog id="social-dialog" aria-labelledby="social-title">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭知识与关系">×</button>
+      </form>
+      <h2 id="social-title">知识与关系</h2>
+      <div class="fields">
+        <label
+          >本会话知识的跨会话使用方式
+          <select id="social-mode">
+            <option value="autonomous">由数字生命判断</option>
+            <option value="strict_consent">要求发言人逐条同意</option>
+          </select>
+        </label>
+        <label
+          >查看
+          <select id="social-kind">
+            <option value="knowledge">听到的说法与观察</option>
+            <option value="uses">跨会话判断</option>
+            <option value="permissions">共享授权</option>
+            <option value="relationships">定向关系</option>
+            <option value="predictions">预测与后续观测</option>
+          </select>
+        </label>
+      </div>
+      <p class="feedback" id="social-notice" role="status"></p>
+      <div id="social-list"></div>
+    </dialog>
     <dialog id="reflect-dialog">
       <form method="dialog" class="dialog-close">
         <button aria-label="关闭反思作业">×</button>

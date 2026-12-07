@@ -301,6 +301,11 @@ impl ApiModel {
         let scope = &context.question.scope;
         if !self.scopes.contains(scope)
             || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
+            || context.knowledge.iter().any(|v| {
+                v.permit.target != *scope
+                    || v.permit.request != context.question.id
+                    || !v.permit.decision.permits()
+            })
             || context.consolidated.iter().any(|f| f.scope != *scope)
             || context.dispositions.iter().any(|t| t.scope != *scope)
             || context.related.iter().any(|e| e.scope != *scope)
@@ -330,15 +335,16 @@ impl ApiModel {
         let (template, instructions) = wire::template(context);
         let (answer, call) =
             self.generate(&context.question.scope, template, instructions, &data)?;
-        let (choice, learning) = if context.chat.is_some() {
+        let (choice, learning, knowledge) = if context.chat.is_some() {
             wire::chat_candidate(&answer)?
         } else {
-            (wire::candidate(&answer)?, vec![])
+            (wire::candidate(&answer)?, vec![], None)
         };
         Ok(DecisionPlan {
             choice,
             model: Some(call),
             learning,
+            knowledge,
         })
     }
 

@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "aionema-gateway"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "aionema-life",
  "aionema-runtime",
@@ -34,7 +34,7 @@ dependencies = [
 
 [[package]]
 name = "aionema-life"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "serde",
  "uuid",
@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aionema-memory"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "aionema-life",
  "serde",
@@ -52,11 +52,11 @@ dependencies = [
 
 [[package]]
 name = "aionema-migration"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 
 [[package]]
 name = "aionema-research"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "aionema-life",
  "aionema-runtime",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "aionema-runtime"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 dependencies = [
  "aionema-life",
  "aionema-memory",

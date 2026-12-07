@@ -105,6 +105,13 @@ pub struct ChatView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
+    #[serde(
+        default,
+        skip_deserializing,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "crate::social::serialize_views"
+    )]
+    pub knowledge: Vec<crate::social::Selection>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consolidated: Vec<Learned>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -128,6 +135,11 @@ impl Context {
             }
         }
         for id in self.consolidated.iter().flat_map(|x| &x.evidence) {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        for id in self.knowledge.iter().flat_map(|v| &v.permit.evidence) {
             if !ids.contains(id) {
                 ids.push(id.clone());
             }
@@ -174,6 +186,7 @@ impl Choice {
 }
 
 pub struct DecisionPlan {
+    pub knowledge: Option<aionema_memory::knowledge::Candidate>,
     pub choice: Choice,
     pub model: Option<ModelCall>,
     pub learning: Vec<Hint>,
@@ -224,6 +237,7 @@ pub trait Model {
             choice,
             model,
             learning: vec![],
+            knowledge: None,
         })
     }
     fn decide_with_metadata(

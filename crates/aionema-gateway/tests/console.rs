@@ -333,7 +333,7 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = server.local_addr().unwrap();
     let worker = std::thread::spawn(move || {
-        for index in 0..2 {
+        for index in 0..3 {
             let (mut socket, _) = server.accept().unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(5)))
@@ -366,10 +366,10 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
             let context: Value =
                 serde_json::from_str(data["messages"][1]["content"].as_str().unwrap()).unwrap();
             let answer = if index == 0 {
-                json!({"choice":"reply","text":"Understood.","learn":[
+                json!({"choice":"reply","text":"Understood.","knowledge":{"topic":"moonstep","content":"a night walk","quote":"moonstep for a night walk"},"learn":[
                 {"kind":"jargon","label":"moonstep","detail":"a night walk","quote":"moonstep for a night walk"},
                 {"kind":"jargon","label":"fabricated","detail":"invented","quote":"not in the message"}]})
-            } else {
+            } else if index == 1 {
                 assert_eq!(context["chat"]["history"].as_array().unwrap().len(), 2);
                 assert!(
                     context["chat"]["learned"]
@@ -379,6 +379,18 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
                         .any(|e| e["label"] == "moonstep")
                 );
                 json!({"choice":"reply","text":"A night walk."})
+            } else {
+                let wire = context.to_string();
+                for private in ["We use", "under the green door", "operator/deployer"] {
+                    assert!(!wire.contains(private));
+                }
+                let shared = &context["knowledge"][0];
+                assert_eq!(
+                    shared,
+                    &json!({"basis":"claim","expression":"retell","proposition":{"topic":"moonstep","content":"a night walk"}})
+                );
+                assert!(shared.get("permit").is_none());
+                json!({"choice":"reply","text":"I heard it refers to a night walk."})
             };
             let reply=json!({"model":"fixture-version","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":answer.to_string()}}]}).to_string();
             write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{reply}",reply.len()).unwrap();
@@ -397,7 +409,12 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
         200
     );
     let room = host.info()["rooms"][0]["id"].as_str().unwrap().to_owned();
-    let a = host.send(&room, "a", "We use moonstep for a night walk.", None);
+    let a = host.send(
+        &room,
+        "a",
+        "We use moonstep for a night walk. My spare note is under the green door.",
+        None,
+    );
     assert_eq!(a["decision"]["reply"], "Understood.");
     assert!(a["delivery"]["delivered"].is_string());
     let b = host.send(&room, "b", "What is moonstep?", None);
@@ -421,6 +438,22 @@ fn model_profiles_run_multi_turn_chat_and_submit_quoted_learning_candidates() {
     assert_eq!(
         host.send(private_id, "hello", "你好", None)["decision"]["reply"],
         "你好，我是 Aster。"
+    );
+    let room_for_model = host
+        .post(
+            "/api/rooms",
+            json!({"conversation":"independent-provider","platform":"bridge"}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let target = room_for_model["id"].as_str().unwrap();
+    host.post("/api/profiles/active", json!({"name":"lab","room":target}))
+        .error_for_status()
+        .unwrap();
+    let answer=host.bridge("/gateway/messages",json!({"room":target,"id":"subject-choice","speaker":"external-listener","display":"Alex","text":"What does moonstep mean?","addressed":true}));
+    assert_eq!(
+        answer["action"]["text"],
+        "I heard it refers to a night walk."
     );
     worker.join().unwrap();
 }
@@ -885,4 +918,213 @@ fn operator_jobs_show_separate_layers_and_governance_erases_sticker_data() {
     );
     assert_eq!(duplicate.status(), 409);
     assert!(host.catalog(room).is_empty());
+}
+
+#[test]
+fn attributed_knowledge_moves_by_subject_decision_and_scoped_consent_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::start(dir.path());
+    let new_room = |name: &str, direct: bool| {
+        host.post(
+            "/api/rooms",
+            json!({"platform":"bridge","account":"north","conversation":name,"direct":direct}),
+        )
+        .json::<Value>()
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let private = new_room("source-studio", true);
+    let b = new_room("night-crew", false);
+    let c = new_room("second-crew", false);
+    let path = format!("/api/rooms/{private}/social");
+    assert_eq!(
+        Client::new()
+            .get(format!("{}{path}", host.url))
+            .send()
+            .unwrap()
+            .status(),
+        401
+    );
+    fn msg(h: &Host, room: &str, speaker: &str, id: &str, text: &str) -> Value {
+        h.bridge("/gateway/messages",json!({"room":room,"speaker":speaker,"display":"同名","text":text,"id":id,"addressed":true}))
+    }
+    let input = msg(
+        &host,
+        &private,
+        "speaker-a",
+        "src",
+        "Moonbell means the tide goes uphill. My spare note stays here.",
+    );
+    let source = input["event"].as_str().unwrap();
+    let inspect = |h: &Host| h.get(&path).json::<Value>().unwrap();
+    assert_eq!(inspect(&host)["mode"], "autonomous");
+    let raw = inspect(&host);
+    assert_eq!(raw["knowledge"][0]["basis"], "claim");
+    assert!(
+        raw["knowledge"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("spare note")
+    );
+    let ask = |h: &Host, r: &str, id: &str| msg(h, r, "listener", id, "What does Moonbell mean?");
+    let test_use = |v: &Value| {
+        v["action"]["text"]
+            .as_str()
+            .is_some_and(|s| s.contains("the tide goes uphill"))
+    };
+    let first = ask(&host, &b, "q1");
+    assert!(test_use(&first));
+    let reply = first["action"]["text"].as_str().unwrap();
+    assert!(
+        reply.contains("verified") && !reply.contains("spare note") && !reply.contains("speaker-a")
+    );
+    assert_eq!(inspect(&host)["uses"][0]["decision"], "retell");
+    assert_eq!(
+        host.post(&format!("{path}/mode"), json!({"mode":"strict_consent"}))
+            .status(),
+        200
+    );
+    assert!(!test_use(&ask(&host, &b, "q2")));
+    let grant = format!("/knowledge allow {source} {b} explain");
+    msg(&host, &private, "speaker-b", "fake", &grant);
+    assert!(inspect(&host)["permissions"].as_array().unwrap().is_empty());
+    msg(&host, &private, "speaker-a", "yes", &grant);
+    assert!(test_use(&ask(&host, &b, "q3")));
+    assert!(!test_use(&ask(&host, &c, "q4")));
+    let other_purpose = msg(&host, &b, "listener", "when", "When is Moonbell?");
+    assert!(!test_use(&other_purpose));
+    drop(host);
+    let host = Host::start(dir.path());
+    assert!(test_use(&ask(&host, &b, "q5")));
+    assert_eq!(
+        host.post(
+            &format!("{path}/revoke"),
+            json!({"source":source,"target":b,"purpose":"explain"})
+        )
+        .status(),
+        200
+    );
+    assert!(!test_use(&ask(&host, &b, "q6")));
+    msg(
+        &host,
+        &private,
+        "speaker-a",
+        "hold",
+        &format!("/knowledge hold {source}"),
+    );
+    host.post(&format!("{path}/mode"), json!({"mode":"autonomous"}))
+        .error_for_status()
+        .unwrap();
+    assert!(!test_use(&ask(&host, &c, "q7")));
+    let view = inspect(&host);
+    let records = view["knowledge"].as_array().unwrap();
+    assert!(
+        records
+            .iter()
+            .any(|k| k["event"] == source && k["confidential"] == true)
+    );
+}
+
+#[test]
+fn social_predictions_require_observed_modalities_and_confirmed_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = Host::start(dir.path());
+    let new_room = |account: &str| {
+        h.post(
+            "/api/rooms",
+            json!({"platform":"bridge","account":account,"conversation":"dome","direct":true}),
+        )
+        .json::<Value>()
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = new_room("west");
+    let b = new_room("east");
+    let chat = |room: &str, id: &str, text: &str, img: Option<&str>| {
+        h.bridge("/gateway/messages",json!({"room":room,"id":id,"display":"Alex","speaker":"23","text":text,"addressed":true,"attachment":img}))
+    };
+    let read = |room: &str| {
+        h.get(&format!("/api/rooms/{room}/social"))
+            .json::<Value>()
+            .unwrap()
+    };
+    let offer = chat(&a, "promise", "My next message will be a photo", None);
+    let observed = offer["event"].as_str().unwrap();
+    let fetch = |v: &Value, id: &str| {
+        v["predictions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let pid = format!("promise/{observed}");
+    let did = format!("delivery/{observed}");
+    assert!(fetch(&read(&a), &did)["outcome"].is_null());
+    chat(&b, "different", "A different account", Some(PNG));
+    assert!(fetch(&read(&a), &pid)["outcome"].is_null());
+    h.bridge(
+        "/gateway/receipts",
+        json!({"room":a,"id":"promise","receipt":"r-promise"}),
+    );
+    assert_eq!(fetch(&read(&a), &did)["outcome"]["supported"], true);
+    let yes = chat(&a, "photo", "blue sky", Some(PNG));
+    let confirmed = fetch(&read(&a), &pid);
+    assert_eq!(confirmed["outcome"]["supported"], true);
+    assert_eq!(confirmed["outcome"]["evidence"], yes["event"]);
+    let evidence = read(&a);
+    let observed_image = evidence["knowledge"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["event"] == yes["event"])
+        .unwrap();
+    assert_eq!(observed_image["media"]["mime"], "image/png");
+    assert_eq!(
+        observed_image["media"]["digest"].as_str().unwrap().len(),
+        64
+    );
+    assert!(
+        evidence["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"]["kind"] == "life"
+                && r["to"]["account"] == "west"
+                && r["scores"]["trust"] == 2)
+    );
+    assert!(
+        read(&b)["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["scores"]["trust"] == 0)
+    );
+    let pred = h
+        .post(
+            &format!("/api/rooms/{a}/social/predict"),
+            json!({"source":yes["event"]}),
+        )
+        .json::<Value>()
+        .unwrap();
+    chat(&a, "text", "You kept your word", None);
+    let view = read(&a);
+    assert_eq!(
+        fetch(&view, pred["prediction"].as_str().unwrap())["outcome"]["supported"],
+        false
+    );
+    assert!(
+        view["relationships"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["from"]["kind"] == "member"
+                && r["to"]["kind"] == "life"
+                && r["scores"]["trust"] == 2)
+    );
 }

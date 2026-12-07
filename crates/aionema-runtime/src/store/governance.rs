@@ -32,33 +32,18 @@ pub struct Erasure {
     pub external_backups: &'static str,
 }
 
-fn dependencies(
-    subject: &mut Subject,
-    scope: &Scope,
-    id: &str,
-) -> (BTreeSet<String>, BTreeSet<String>) {
+fn dependencies(subject: &mut Subject, id: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let scopes: Vec<_> = subject.grants().iter().map(|g| g.scope.clone()).collect();
     let mut roots = BTreeSet::from([id.to_owned()]);
+    let mut tainted = roots.clone();
     loop {
-        let before = roots.len();
+        let before = (roots.len(), tainted.len());
         for key in roots.clone() {
-            roots.extend(subject.memory.erase_lineage(scope, &key));
-        }
-        for event in subject.events.values().filter(|e| e.scope == *scope) {
-            let refers = match &event.kind {
-                EventKind::Message {
-                    reply_to: Some(link),
-                    ..
-                } => link.event.as_ref().is_some_and(|id| roots.contains(id)),
-                EventKind::FollowUp { question }
-                | EventKind::Answer { question }
-                | EventKind::Withdraw { question } => roots.contains(question),
-                _ => false,
-            };
-            if refers {
-                roots.insert(event.id.clone());
+            if let Some(scope) = subject.event(&key).map(|e| e.scope.clone()) {
+                roots.extend(subject.memory.erase_lineage(&scope, &key));
             }
         }
-        let mut tainted = roots.clone();
+        tainted.extend(roots.iter().cloned());
         for row in subject.trace() {
             if matches!(row.stage, Stage::Decision { .. })
                 && row.evidence.iter().any(|id| tainted.contains(id))
@@ -66,16 +51,34 @@ fn dependencies(
                 tainted.insert(row.event.clone());
             }
         }
-        for source in subject.library.erase_derived(scope, &tainted) {
-            if subject
-                .event(&source)
-                .is_some_and(|e| matches!(e.kind, EventKind::ResearchRevision { .. }))
-            {
-                roots.insert(source.clone());
-                tainted.insert(source);
+        for event in subject.events.values() {
+            let refers = match &event.kind {
+                EventKind::Message {
+                    reply_to: Some(link),
+                    ..
+                } => link.event.as_ref().is_some_and(|id| {
+                    roots.contains(id) || (link.to_subject && tainted.contains(id))
+                }),
+                EventKind::FollowUp { question }
+                | EventKind::Answer { question }
+                | EventKind::Withdraw { question } => roots.contains(question),
+                _ => false,
+            };
+            if refers || subject.social.dependent_control(&event.id, &roots) {
+                roots.insert(event.id.clone());
             }
         }
-        if roots.len() == before {
+        for scope in &scopes {
+            for source in subject.library.erase_derived(scope, &tainted) {
+                if subject
+                    .event(&source)
+                    .is_some_and(|e| matches!(e.kind, EventKind::ResearchRevision { .. }))
+                {
+                    roots.insert(source);
+                }
+            }
+        }
+        if before == (roots.len(), tainted.len()) {
             return (roots, tainted);
         }
     }
@@ -112,21 +115,14 @@ fn purge_unreferenced_media(
     Ok(removed)
 }
 
-fn purge_checkpoints(
-    tx: &Transaction<'_>,
-    scope: &Scope,
-    roots: &BTreeSet<String>,
-) -> Result<usize> {
+fn purge_checkpoints(tx: &Transaction<'_>, roots: &BTreeSet<String>) -> Result<usize> {
     let mut query = tx.prepare("SELECT revision,snapshot FROM checkpoints")?;
     let records = query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
     let mut affected = Vec::new();
     for row in records {
         let (revision, json) = row?;
         let snapshot = Ledger::decode(&json)?;
-        if roots
-            .iter()
-            .any(|id| snapshot.event(id).is_some_and(|e| e.scope == *scope))
-        {
+        if roots.iter().any(|id| snapshot.event(id).is_some()) {
             affected.push(revision);
         }
     }
@@ -174,12 +170,21 @@ fn erase_in(
         [],
         attention::unsigned_count,
     )?;
-    let (roots, tainted) = dependencies(&mut s.subject, scope, id);
+    let (roots, tainted) = dependencies(&mut s.subject, id);
+    let mut affected_scopes = vec![scope.clone()];
+    for event in tainted.iter().filter_map(|id| s.event(id)) {
+        if !affected_scopes.contains(&event.scope) {
+            affected_scopes.push(event.scope.clone());
+        }
+    }
     s.subject
         .extracts
-        .retain(|v| v.scope != *scope || !tainted.iter().any(|id| v.depends_on(id)));
-    s.subject.character.erase(scope, &tainted);
-    s.subject.motivation.erase(scope, &tainted);
+        .retain(|v| !tainted.iter().any(|id| v.depends_on(id)));
+    s.subject.social.erase(&tainted);
+    for sc in &affected_scopes {
+        s.subject.character.erase(sc, &tainted);
+        s.subject.motivation.erase(sc, &tainted);
+    }
     s.subject.pending.retain(|key| !tainted.contains(key));
     s.subject.outbox.retain(|key, q| {
         !tainted.contains(key)
@@ -196,25 +201,26 @@ fn erase_in(
                     && !row.evidence.iter().any(|id| tainted.contains(id))))
     });
     for key in &roots {
+        let event_scope = &s.event(key).ok_or(Error::InvalidEvent)?.scope;
         tx.execute(
             "INSERT OR IGNORE INTO erased_sources VALUES(?1,?2)",
-            params![fingerprint(scope, key)?, at],
+            params![fingerprint(event_scope, key)?, at],
         )?;
         tx.execute("DELETE FROM platform_ingress WHERE event=?1", [key])?;
         r.removed_observations += usize::from(s.subject.events.remove(key).is_some());
     }
-    let encoded = serde_json::to_string(scope)?;
-    r.removed_media = purge_unreferenced_media(tx, s, scope, &encoded)?;
+    for sc in &affected_scopes {
+        r.removed_media += purge_unreferenced_media(tx, s, sc, &serde_json::to_string(sc)?)?;
+    }
     for key in &tainted {
         tx.execute("DELETE FROM deliveries WHERE question=?1", [key])?;
         study::invalidate(tx, key)?;
         r.removed_reflections += tx.execute(
-            "DELETE FROM reflections WHERE scope=?1
-            AND EXISTS(SELECT 1 FROM json_each(reflections.basis) WHERE value=?2)",
-            params![encoded, key],
+            "DELETE FROM reflections WHERE EXISTS(SELECT 1 FROM json_each(reflections.basis) WHERE value=?1)",
+            [key],
         )?;
     }
-    r.removed_checkpoints = purge_checkpoints(tx, scope, &roots)?;
+    r.removed_checkpoints = purge_checkpoints(tx, &roots)?;
     let sessions_after = tx.query_row(
         "SELECT count(*) FROM research_sessions",
         [],

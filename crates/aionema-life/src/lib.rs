@@ -2,6 +2,7 @@
 
 pub mod character;
 pub mod motivation;
+pub mod social;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

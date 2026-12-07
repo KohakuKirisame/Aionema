@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.2** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.2) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.3** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -49,7 +49,11 @@ Two people ask about the same chart. Aster gets one opportunity to consider both
 
 ## What comes back after sleep?
 
-Available in the P3 source on `main`. Give a background job the group’s old promises and recent observations. It can consolidate verified extracts, explore a counterfactual, imagine a scene or write a personal narrative. Only current, source-backed extracts enter ordinary recall. Correcting a source invalidates the dependent result.
+Give a background job the group’s old promises and recent observations. It can consolidate verified extracts, explore a counterfactual, imagine a scene or write a personal narrative. Only current, source-backed extracts enter ordinary recall. Correcting a source invalidates the dependent result.
+
+## What travels between conversations?
+
+Tell Aster that a tide lantern marks the end of a night shift. When another group asks about it, Aster can pass on the meaning as something it heard. The topic, its relationships and the speaker’s boundaries shape that decision. The knowledge view also pairs Aster’s predictions with the messages or delivery receipts that settled them.
 
 ## Explore the preview
 

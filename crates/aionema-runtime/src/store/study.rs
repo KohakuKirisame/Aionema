@@ -6,7 +6,7 @@ use aionema_life::Scope;
 use aionema_life::character::TraitKey;
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
-    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 6 {
+    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 7 {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -42,9 +42,10 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
     }
     if version <= 5 {
         super::reflection::migrate(&tx)?;
-    } else if version != 6 {
+    } else if version > 7 {
         return Err(StoreError::Format);
     }
+    tx.pragma_update(None, "user_version", 7)?;
     tx.commit()?;
     Ok(())
 }
@@ -529,6 +530,6 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 6);
+        assert_eq!(v, 7);
     }
 }

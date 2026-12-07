@@ -8,6 +8,7 @@ pub mod editor;
 pub mod governance;
 pub mod reflection;
 pub mod reflection_rules;
+pub mod social;
 pub mod study;
 
 use super::{Birth, BirthProfile, Clock, Error, Event, Gate, Memory, Model, Subject, Trace};
@@ -193,7 +194,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=6).contains(&version) {
+        if application != APPLICATION || !(1..=7).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -213,7 +214,8 @@ impl Ledger {
     }
 
     fn decode(encoded: &str) -> Result<Snapshot> {
-        let snapshot: Snapshot = serde_json::from_str(encoded)?;
+        let mut snapshot: Snapshot = serde_json::from_str(encoded)?;
+        snapshot.subject.restore_social_boundaries();
         if snapshot.format != FORMAT {
             return Err(StoreError::Format);
         }

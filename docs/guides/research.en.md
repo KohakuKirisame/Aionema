@@ -95,3 +95,9 @@ Append `-- --api providers.local.json openai` to evaluate a configured model wit
 The local deployer command `aionema erase-event ROOM_ID EVENT_ID LIFE_ID` permanently erases the selected evidence, affected assertion history, dependent records and checkpoints from this ledger. Run it only with the intended IDs. It retains a hashed tombstone against redelivery and reports SQLite WAL checkpoint status. Previously exported copies and external backups have separate storage owners.
 
 [Run fresh inference with your model provider](providers.en.md)
+
+## Reproduce the social and world-model cases
+
+Run `cargo test --locked -p aionema-runtime store::social::tests` for message correction, version fences, erasure across rooms and an upgrade from schema 6. Run `cargo test --locked -p aionema-gateway --test console` for authorized messages, model payloads, strict consent, restart and multimodal outcomes. These cases use temporary ledgers, a loopback provider and simulated platform delivery.
+
+The **知识与关系** view keeps relationship directions and platform/account/member IDs explicit. Trust, affinity and familiarity have separate evidence. A speaker who promises a photo next makes a testable forecast. Text and photos from other accounts or participants do not settle it. The next observed message from that participant can confirm or contradict it. An outbound action has its own delivery prediction. An unknown receipt stays unresolved until the platform confirms it. Administrators can also forecast the next message’s modality from a selected observation. A deadline leaves a missing outcome unknown.

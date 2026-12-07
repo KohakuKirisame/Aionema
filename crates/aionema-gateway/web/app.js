@@ -51,6 +51,7 @@ function loginView() {
     "repair-diff",
     "probe-output",
     "reflect-list",
+    "social-list",
     "reflect-sources",
     "timeline",
     "library-list",
@@ -200,6 +201,7 @@ async function reload() {
   $("research-bar").hidden = !mode.session;
   $("research-start").hidden = !!mode.session;
   $("reflect-open").hidden = !!mode.session;
+  $("social-open").hidden = !!mode.session;
   $("experiment-name").textContent = mode.session
     ? mode.session.experiment + " · 检查点 " + mode.session.checkpoint
     : "";
@@ -996,3 +998,194 @@ $("reflect-form").onsubmit = async (e) => {
     $("reflect-notice").textContent = err.message;
   }
 };
+
+const socialLabels = {
+  observation: "观察",
+  self_report: "自述",
+  claim: "说法",
+  hypothesis: "假设",
+  fiction: "虚构",
+  inference: "推断",
+  use: "使用",
+  retell: "带不确定性转述",
+  defer: "暂缓",
+  keep_local: "留在原会话",
+  image: "图片",
+  text: "文本",
+  delivery: "动作送达",
+  answer: "回答问题",
+  explain: "解释词义",
+  attributed_claim: "有出处的说法",
+  observed: "直接观察",
+  source_boundary: "来源边界",
+  relationship_or_attitude: "关系或态度",
+  consent: "授权条件",
+  conflicting_accounts: "说法有分歧",
+  unsettled_interpretation: "尚待判断",
+  turn_capacity: "本次上下文已满",
+};
+const labelSocial = (s) => socialLabels[s] || s;
+const actorName = (a) =>
+  a.kind === "life" ? "恒宇" : a.platform + " / " + a.account + " / " + a.id;
+let socialData = null;
+let socialLimit = 25;
+const socialPath = (room) =>
+  "/api/rooms/" + encodeURIComponent(room) + "/social";
+function renderSocial(room) {
+  const tab = $("social-kind").value,
+    rows = socialData[tab];
+  const nodes = rows.slice(0, socialLimit).map((v) => {
+    const box = el("section", undefined, "reflection-job");
+    const line = (s) => box.append(el("small", s, "detail-text"));
+    if (tab === "knowledge") {
+      box.append(
+        el("strong", labelSocial(v.basis)),
+        el("p", v.text || "收到图片", "detail-text"),
+      );
+      line(
+        [
+          actorName(v.speaker),
+          "版本 " + v.version,
+          v.confidential && "保密",
+          v.withdrawn && "已撤回",
+          v.superseded && "已有更正",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      if (v.media && !v.withdrawn) box.append(media(v.media, "原会话图片"));
+      if (
+        !v.withdrawn &&
+        !v.superseded &&
+        !v.text.startsWith("/") &&
+        v.can_predict
+      )
+        box.append(
+          button("预测下一条消息的类型", () =>
+            socialAction(room, "predict", { source: v.event }),
+          ),
+        );
+    } else if (tab === "relationships") {
+      box.append(el("strong", actorName(v.from) + " → " + actorName(v.to)));
+      line(
+        "信任 " +
+          v.scores.trust +
+          " · 亲近 " +
+          v.scores.affinity +
+          " · 熟悉 " +
+          v.scores.familiarity,
+      );
+      line(v.evidence.join(" · "));
+    } else if (tab === "predictions") {
+      box.append(
+        el(
+          "strong",
+          labelSocial(v.expected) +
+            " · " +
+            (v.outcome
+              ? v.outcome.supported
+                ? "观测相符"
+                : "观测不符"
+              : v.expires_at <= Date.now()
+                ? "已到期"
+                : "等待观测"),
+        ),
+      );
+      line("预测依据 " + v.basis);
+      if (v.outcome) line("后续观测 " + v.outcome.evidence);
+    } else {
+      const roomForTarget = store.rooms.find((r) =>
+        ["platform", "account", "audience", "conversation", "topic"].every(
+          (k) => r.scope[k] === v.target[k],
+        ),
+      );
+      const localSource = socialData.knowledge.some(
+        (k) => k.event === v.source,
+      );
+      box.append(
+        el(
+          "strong",
+          tab === "uses"
+            ? labelSocial(v.decision)
+            : v.allowed
+              ? "发言人已同意"
+              : "管理员已撤销",
+        ),
+      );
+      line(
+        v.target.platform +
+          " / " +
+          v.target.conversation +
+          " · " +
+          labelSocial(v.purpose) +
+          (v.reason ? " · " + labelSocial(v.reason) : ""),
+      );
+      line("来源 " + v.source + " · 版本 " + v.version);
+      if (
+        localSource &&
+        roomForTarget &&
+        (v.allowed || ["use", "retell"].includes(v.decision))
+      ) {
+        box.append(
+          button("撤销该目标与用途", () =>
+            socialAction(room, "revoke", {
+              source: v.source,
+              target: roomForTarget.id,
+              purpose: v.purpose,
+            }),
+          ),
+        );
+      }
+    }
+    return box;
+  });
+  if (!rows.length) nodes.push(el("p", "本会话暂无此类记录。"));
+  if (rows.length > socialLimit)
+    nodes.push(
+      button("显示更多", () => {
+        socialLimit += 25;
+        renderSocial(room);
+      }),
+    );
+  replace("social-list", ...nodes);
+}
+async function loadSocial(room) {
+  const data = await api(socialPath(room));
+  if (store.room !== room || !$("social-dialog").open) return;
+  socialData = data;
+  $("social-mode").value = data.mode;
+  renderSocial(room);
+}
+async function socialAction(room, action, body) {
+  try {
+    await api(socialPath(room) + "/" + action, "POST", body);
+    if (store.room === room) {
+      await loadSocial(room);
+      $("social-notice").textContent = "已保存。";
+    }
+  } catch (e) {
+    $("social-notice").textContent = e.message;
+    await loadSocial(room);
+  }
+}
+$("social-open").onclick = async () => {
+  $("social-dialog").showModal();
+  $("social-kind").value = "knowledge";
+  $("social-notice").textContent = "";
+  socialLimit = 25;
+  try {
+    await loadSocial(store.room);
+  } catch (e) {
+    $("social-notice").textContent = e.message;
+  }
+};
+$("social-dialog").addEventListener("close", () => {
+  socialData = null;
+  replace("social-list");
+});
+$("social-kind").onchange = () => {
+  socialLimit = 25;
+  if (socialData) renderSocial(store.room);
+};
+$("social-mode").onchange = (e) =>
+  socialAction(store.room, "mode", { mode: e.target.value });
