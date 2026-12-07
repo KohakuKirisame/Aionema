@@ -14,6 +14,10 @@
 >
 > 数字心智能否拥有属于自己的一生？它能否记忆与遗忘、喜爱与厌恶，并在一次次选择中成为它自己？
 
+Aionema is an independent Rust project with its own model of identity, events, and memory. Its workspace builds independently of MaiBot. Planned MaiBot support consists of an optional compatibility layer for selected messaging and plugin interfaces, plus a separate importer that reads exported profile and memory files.
+
+恒宇是独立的 Rust 数字生命研究平台，自行定义主体身份、事件、记忆和运行时。MaiBot 的接入范围限于可选的消息与插件接口兼容，以及从文件导入已有的人设和记忆。
+
 ## A promise under the stars · 星空下的约定
 
 A month ago, a digital companion offered to bring a star chart. Tonight someone in the group asks, “Who has the chart?” No one mentions the companion by name. Will it notice the question in time? If it remembers the promise, will it speak?
@@ -24,17 +28,17 @@ The first study will replay the exchange from the same checkpoint with the promi
 
 ## Workspace · 工作区
 
-This first public revision contains six buildable Rust library crates. The table describes their intended roles. The first milestones are read-only inspection of MaiBot exports and offline replay of group conversations.
+The workspace contains six buildable Rust library crates. The table describes their intended roles. The first native milestone is to create a subject in an empty store and replay a synthetic group conversation offline.
 
-当前版本是可编译的工作区骨架。首个开发里程碑是只读检查 MaiBot 导出资料，并在离线环境重放群聊。
+当前版本是可编译的工作区骨架。首个原生里程碑是从空库创建主体，并用恒宇自己的事件格式离线回放一段合成群聊。
 
 | Crate | Intended role · 设计职责 |
 | --- | --- |
 | [aionema-life](crates/aionema-life) | **Psyche · Ethos · Kosmos　心 · 格 · 宇**<br>Identity, feelings, values, relationships, and the subject’s model of its world. |
 | [aionema-memory](crates/aionema-memory) | **Mnemosyne · 忆**<br>Long-term memory, forgetting, and the evidence behind each revision. |
 | [aionema-runtime](crates/aionema-runtime) | **Chronos · 时**<br>Clocks, rest and resumption, cognitive scheduling, and permission to act. |
-| [aionema-gateway](crates/aionema-gateway) | **Hermes · 信**<br>Messaging platforms, plugin connections, and delivery receipts. |
-| [aionema-migration](crates/aionema-migration) | **Metempsychosis · 转生**<br>MaiBot import, identity lineage, and a record of what survives a move. |
+| [aionema-gateway](crates/aionema-gateway) | **Hermes · 信**<br>Platform connections and delivery receipts, with optional adapters for MaiBot interfaces. |
+| [aionema-migration](crates/aionema-migration) | **Metempsychosis · 转生**<br>Optional file import, with source records and identity mapping for MaiBot profiles and memories. |
 | [aionema-research](crates/aionema-research) | **Noesis · 思**<br>Offline replay, checkpoint branches, and controlled studies of choice. |
 
 ## Build · 本地构建

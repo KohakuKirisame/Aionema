@@ -1,1 +1,1 @@
-//! Hermes · Live platform adapters and the plugin host interface.
+//! Hermes · Platform connections and optional adapters for MaiBot interfaces.

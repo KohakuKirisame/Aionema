@@ -1,6 +1,6 @@
 [package]
 name = "aionema-migration"
-description = "MaiBot identity and memory migration for Aionema."
+description = "Optional import of MaiBot profiles and memories into Aionema."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

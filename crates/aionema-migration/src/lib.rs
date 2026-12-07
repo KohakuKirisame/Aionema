@@ -1,1 +1,1 @@
-//! Metempsychosis · MaiBot migration, identity lineage, and import provenance.
+//! Metempsychosis · Optional import of MaiBot profile and memory files with source provenance.
