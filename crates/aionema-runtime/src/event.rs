@@ -71,8 +71,35 @@ pub enum Choice {
     Rest,
 }
 
+/// Usage reported by the selected service. Missing counters stay unknown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenUsage {
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub total: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCall {
+    pub profile: String,
+    pub provider: String,
+    pub requested_model: String,
+    pub returned_model: Option<String>,
+    pub template: String,
+    pub max_output_tokens: u32,
+    pub temperature: Option<serde_json::Number>,
+    pub usage: TokenUsage,
+}
+
 pub trait Model {
     fn decide(&mut self, input: &Context) -> Result<Choice, String>;
+
+    fn decide_with_metadata(
+        &mut self,
+        input: &Context,
+    ) -> Result<(Choice, Option<ModelCall>), String> {
+        self.decide(input).map(|choice| (choice, None))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +142,12 @@ pub enum Stage {
     Answered,
     EvidenceChanged,
     SendDenied,
-    Decision { choice: Choice, input_bytes: usize },
+    Decision {
+        choice: Choice,
+        input_bytes: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_call: Option<Box<ModelCall>>,
+    },
     Receipt(Receipt),
 }
 

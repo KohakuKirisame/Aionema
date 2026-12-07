@@ -1,0 +1,314 @@
+//! Named HTTP model providers. Each binding authorizes one service for exact conversation scopes.
+
+mod wire;
+
+use crate::{Choice, Context, Model, ModelCall};
+use aionema_life::Scope;
+use reqwest::blocking::Client;
+use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
+use reqwest::{Url, redirect, retry};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Openai,
+    OpenaiCompatible,
+    Deepseek,
+    Qwen,
+    Gemini,
+}
+
+impl Provider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Openai => "openai",
+            Self::OpenaiCompatible => "openai_compatible",
+            Self::Deepseek => "deepseek",
+            Self::Qwen => "qwen",
+            Self::Gemini => "gemini",
+        }
+    }
+
+    fn base(self) -> Option<&'static str> {
+        match self {
+            Self::Openai => Some("https://api.openai.com/v1"),
+            Self::Deepseek => Some("https://api.deepseek.com"),
+            Self::Gemini => Some("https://generativelanguage.googleapis.com/v1beta"),
+            Self::OpenaiCompatible | Self::Qwen => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ChatTokenField {
+    #[default]
+    MaxTokens,
+    MaxCompletionTokens,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    provider: Provider,
+    model: String,
+    base_url: Option<String>,
+    /// Name of the local environment variable. Credentials are resolved only for the selected profile.
+    api_key_env: Option<String>,
+    #[serde(default = "output_limit")]
+    max_output_tokens: NonZeroU32,
+    #[serde(default = "timeout")]
+    timeout_seconds: NonZeroU32,
+    temperature: Option<serde_json::Number>,
+    chat_token_field: Option<ChatTokenField>,
+}
+
+fn output_limit() -> NonZeroU32 {
+    NonZeroU32::new(1024).unwrap()
+}
+fn timeout() -> NonZeroU32 {
+    NonZeroU32::new(60).unwrap()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profiles {
+    pub providers: BTreeMap<String, Profile>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error("unknown provider profile")]
+    UnknownProfile,
+    #[error("invalid provider configuration: {0}")]
+    Config(&'static str),
+    #[error("provider credential is missing or invalid in {0}")]
+    Credential(String),
+    #[error("this provider has no grant for the requested evidence scope")]
+    Scope,
+    #[error("model service timed out")]
+    Timeout,
+    #[error("could not connect to the configured model service")]
+    Transport,
+    #[error("model service returned HTTP {0}")]
+    Http(u16),
+    #[error("model response exceeded the size limit")]
+    TooLarge,
+    #[error("invalid model response: {0}")]
+    Response(&'static str),
+    #[error("model service blocked or refused the request")]
+    Refused,
+    #[error("model service returned an incomplete generation")]
+    Incomplete,
+}
+
+impl Profile {
+    fn endpoint(&self) -> Result<Url, ProviderError> {
+        use ProviderError::Config;
+        if self.model.trim().is_empty() || self.model.trim() != self.model {
+            return Err(Config(
+                "model must be a nonempty model ID without surrounding spaces",
+            ));
+        }
+        if self
+            .temperature
+            .as_ref()
+            .is_some_and(|v| !v.as_f64().is_some_and(|n| (0.0..=2.0).contains(&n)))
+        {
+            return Err(Config("temperature must be between 0 and 2"));
+        }
+        if self.chat_token_field.is_some()
+            && matches!(self.provider, Provider::Openai | Provider::Gemini)
+        {
+            return Err(Config("chat_token_field applies only to Chat Completions"));
+        }
+        let base = self
+            .base_url
+            .as_deref()
+            .or(self.provider.base())
+            .ok_or(Config("base_url is required"))?;
+        let mut url = Url::parse(base).map_err(|_| Config("invalid base_url"))?;
+        if !matches!(url.scheme(), "https" | "http")
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err(Config(
+                "use an HTTP(S) API base without credentials, query or fragment",
+            ));
+        }
+        let mut path = url
+            .path_segments_mut()
+            .map_err(|_| Config("invalid API base path"))?;
+        path.pop_if_empty();
+        match self.provider {
+            Provider::Openai => {
+                path.push("responses");
+            }
+            Provider::Gemini => {
+                let model = self.model.strip_prefix("models/").unwrap_or(&self.model);
+                if model.is_empty()
+                    || !model
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+                {
+                    return Err(Config("Gemini expects a model ID or models/<id>"));
+                }
+                path.push("models")
+                    .push(&format!("{model}:generateContent"));
+            }
+            _ => {
+                path.extend(["chat", "completions"]);
+            }
+        }
+        drop(path);
+        Ok(url)
+    }
+}
+
+/// A networked decision provider. Only an authorized Context crosses this boundary.
+pub struct ApiModel {
+    label: String,
+    profile: Profile,
+    endpoint: Url,
+    auth: Option<(HeaderName, HeaderValue)>,
+    scopes: Vec<Scope>,
+    client: Client,
+}
+
+impl Profiles {
+    pub fn connect(&self, name: &str, scopes: Vec<Scope>) -> Result<ApiModel, ProviderError> {
+        let profile = self
+            .providers
+            .get(name)
+            .ok_or(ProviderError::UnknownProfile)?
+            .clone();
+        ApiModel::connect(name, profile, scopes, |var| std::env::var(var).ok())
+    }
+}
+
+impl ApiModel {
+    fn connect(
+        name: &str,
+        profile: Profile,
+        scopes: Vec<Scope>,
+        key_from_env: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<Self, ProviderError> {
+        let endpoint = profile.endpoint()?;
+        let auth = match &profile.api_key_env {
+            Some(variable) => {
+                let mut bytes = variable.bytes();
+                if !bytes
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+                    || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    return Err(ProviderError::Config(
+                        "api_key_env must name an environment variable",
+                    ));
+                }
+                let key = key_from_env(variable)
+                    .filter(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_graphic()))
+                    .ok_or_else(|| ProviderError::Credential(variable.clone()))?;
+                let (header, value) = match profile.provider {
+                    Provider::Gemini => (HeaderName::from_static("x-goog-api-key"), key),
+                    _ => (AUTHORIZATION, format!("Bearer {key}")),
+                };
+                let mut value = HeaderValue::from_str(&value)
+                    .map_err(|_| ProviderError::Credential(variable.clone()))?;
+                value.set_sensitive(true);
+                Some((header, value))
+            }
+            None if profile.provider == Provider::OpenaiCompatible => None,
+            None => {
+                return Err(ProviderError::Config(
+                    "api_key_env is required for this provider",
+                ));
+            }
+        };
+        let client = Client::builder()
+            .timeout(Duration::from_secs(u64::from(
+                profile.timeout_seconds.get(),
+            )))
+            .redirect(redirect::Policy::none())
+            .retry(retry::never())
+            .build()
+            .map_err(|_| ProviderError::Transport)?;
+        Ok(Self {
+            label: name.to_owned(),
+            profile,
+            endpoint,
+            auth,
+            scopes,
+            client,
+        })
+    }
+
+    pub fn infer(&self, context: &Context) -> Result<(Choice, ModelCall), ProviderError> {
+        let scope = &context.question.scope;
+        if !self.scopes.contains(scope) || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
+        {
+            return Err(ProviderError::Scope);
+        }
+        let body = self.profile.request(context)?;
+        let mut request = self.client.post(self.endpoint.clone()).json(&body);
+        if let Some((name, value)) = &self.auth {
+            request = request.header(name, value);
+        }
+        let response = request.send().map_err(|err| {
+            if err.is_timeout() {
+                ProviderError::Timeout
+            } else {
+                ProviderError::Transport
+            }
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(ProviderError::Http(status.as_u16()));
+        }
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        response
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::TimedOut {
+                    ProviderError::Timeout
+                } else {
+                    ProviderError::Transport
+                }
+            })?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(ProviderError::TooLarge);
+        }
+        let response = serde_json::from_slice(&bytes)
+            .map_err(|_| ProviderError::Response("expected a JSON response"))?;
+        self.profile.decode(&self.label, &response)
+    }
+}
+
+impl Model for ApiModel {
+    fn decide(&mut self, input: &Context) -> Result<Choice, String> {
+        self.infer(input)
+            .map(|(choice, _)| choice)
+            .map_err(|e| e.to_string())
+    }
+    fn decide_with_metadata(
+        &mut self,
+        input: &Context,
+    ) -> Result<(Choice, Option<ModelCall>), String> {
+        self.infer(input)
+            .map(|(choice, call)| (choice, Some(call)))
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests;

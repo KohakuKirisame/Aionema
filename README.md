@@ -47,8 +47,13 @@ Aionema is an independent Rust platform for digital life research. If the same d
 | --- | --- | --- |
 | 体验聊天回放，保存并唤醒 Aster · Watch the conversation and reopen a saved life | [聊天机器人用户指南](docs/guides/chat.zh-CN.md) | [Chat companion guide](docs/guides/chat.en.md) |
 | 比较两种提名策略，复核证据和成本 · Compare attention policies and audit their evidence and cost | [科研使用指南](docs/guides/research.zh-CN.md) | [Research guide](docs/guides/research.en.md) |
+| 换用自己的模型 · Replay with your model service | [模型服务接入](docs/guides/providers.zh-CN.md) | [Model providers](docs/guides/providers.en.md) |
 
-**研究预览 · Research preview · P0b.** 当前体验使用合成事件、固定模型选择和模拟发送器。The preview runs locally with synthetic events, fixed model choices and a simulated sender.
+星图群聊现可交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管兼容接口。每次选择都能查到所用模型和服务报告的 token 用量。
+
+Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to the same conversation. Each decision carries the model identity and the usage returned by the service.
+
+**研究预览 · Research preview.** 默认回放使用合成事件、固定模型选择和模拟发送器。The default replay runs locally with synthetic events, fixed model choices and a simulated sender.
 
 在线聊天和可选的主体导入属于后续集成。Online chat and optional MaiBot agent import are planned integrations.
 

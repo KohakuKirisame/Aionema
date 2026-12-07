@@ -32,3 +32,5 @@ cargo run --locked -p aionema-research --bin aionema-ledger -- inspect aster.db
 保留 `aster.db`，以后可以再次查看。每次 `birth` 都需要空库，换一个文件名就能创建另一个主体。想快速体验一次，直接运行 `cargo run --locked -p aionema-research --bin aionema-ledger` 即可，它会使用临时目录。
 
 [了解研究回放如何记录选择](research.zh-CN.md)
+
+[接入自己的模型服务重新推理](providers.zh-CN.md)

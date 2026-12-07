@@ -87,6 +87,11 @@ impl Scenario {
     }
 
     pub fn replay(&self, gate: Gate) -> Result<Replay, Error> {
+        self.replay_with_model(gate, &mut FixedModel(&self.outputs))
+    }
+
+    /// Replay the same delivered stream with a caller-selected model and a simulated sender.
+    pub fn replay_with_model(&self, gate: Gate, model: &mut impl Model) -> Result<Replay, Error> {
         if self.version != 1 {
             return Err(Error::Version(self.version));
         }
@@ -94,7 +99,6 @@ impl Scenario {
         let mut subject = Subject::born(self.profile.clone(), &clock, gate)?;
         let mut withheld = Vec::new();
         let mut sender = MockSender::default();
-        let mut model = FixedModel(&self.outputs);
         for (at, step) in &self.steps {
             clock.advance_to(*at)?;
             match step {
@@ -102,7 +106,7 @@ impl Scenario {
                     subject.observe(e.clone(), &clock)?;
                 }
                 Step::Withhold(e) => withheld.push((*at, e.clone())),
-                Step::Decide(id) => subject.decide(id, &clock, &mut model)?,
+                Step::Decide(id) => subject.decide(id, &clock, model)?,
                 Step::Dispatch(id) => subject.dispatch(id, &clock, &mut sender)?,
             }
         }
@@ -149,6 +153,7 @@ impl Replay {
                 Stage::Decision {
                     choice,
                     input_bytes,
+                    ..
                 } => {
                     totals.model_calls += 1;
                     totals.model_input_bytes += input_bytes;

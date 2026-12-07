@@ -38,3 +38,5 @@ cargo run --offline --locked -p aionema-research --bin aionema-ledger -- inspect
 ```
 
 Use a fresh filename for birth. Both processes should report the same LifeId and revision 5. For effective time 2, the group knew the red-chart promise at recording time 3 and the blue correction at recording time 5. The ledger contains a checkpoint at that revision. The storage tests reopen earlier checkpoints and exercise two competing instances, stale model output, lease expiry and recovery after an interrupted handoff. [Storage contracts](../../crates/aionema-research/src/ledger_tests.rs)
+
+[Run fresh inference with your model provider](providers.en.md)

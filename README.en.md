@@ -31,6 +31,8 @@ These are the beginnings of a research question. If the same digital mind had li
 
 **Research guide** — Replay the same events under both policies. Check which evidence entered the model, how many calls each policy made and which replies were delivered. [Reproduce the star-chart study](docs/guides/research.en.md)
 
-P0b runs locally with synthetic events, fixed model choices and a simulated sender. Online chat and optional MaiBot agent import are planned integrations.
+**Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Follow each new choice back to the model that made it and the usage its service reported. [Choose a model provider](docs/guides/providers.en.md)
+
+The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Online chat and optional MaiBot agent import are planned integrations.
 
 [Documentation](docs/README.md) · [Source](crates) · [Give feedback](https://github.com/KohakuKirisame/Aionema/issues)

@@ -1,6 +1,7 @@
 //! Native event ingestion, evidence assembly and the boundary around simulated actions.
 
 mod event;
+pub mod provider;
 pub mod store;
 pub use aionema_memory::SourceKind;
 pub use event::*;
@@ -232,7 +233,7 @@ impl Subject {
         let context = self.context(id, at);
         let evidence = context.evidence();
         let input_bytes = serde_json::to_vec(&context)?.len();
-        let choice = model.decide(&context).map_err(Error::Model)?;
+        let (choice, model_call) = model.decide_with_metadata(&context).map_err(Error::Model)?;
         let finished = clock.now();
         if finished < at {
             return Err(Error::Clock);
@@ -266,6 +267,7 @@ impl Subject {
             Stage::Decision {
                 choice,
                 input_bytes,
+                model_call: model_call.map(Box::new),
             },
             evidence,
         );

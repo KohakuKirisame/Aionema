@@ -31,3 +31,8 @@
 !/docs/guides/chat.zh-CN.md
 !/docs/guides/research.en.md
 !/docs/guides/research.zh-CN.md
+!/crates/aionema-research/tests/
+!/crates/aionema-research/tests/provider_cli.rs
+!/docs/guides/providers.en.md
+!/docs/guides/providers.zh-CN.md
+!/docs/guides/providers.example.json

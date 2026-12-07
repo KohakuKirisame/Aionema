@@ -38,3 +38,5 @@ cargo run --offline --locked -p aionema-research --bin aionema-ledger -- inspect
 ```
 
 出生时使用新的文件名。两个进程应报告相同的 LifeId，版本均为 5。查询有效时间 2，在记录时间 3 可见红图承诺，在记录时间 5 可见蓝图更正。该版本也存有原生检查点。存储契约测试覆盖了早期检查点重开、两个实例竞争、慢模型返回过时结果、租约过期，以及发送中断后的对账。[存储契约测试](../../crates/aionema-research/src/ledger_tests.rs)
+
+[接入自己的模型服务重新推理](providers.zh-CN.md)

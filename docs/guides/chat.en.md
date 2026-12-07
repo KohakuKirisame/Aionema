@@ -32,3 +32,5 @@ Compare the UUID after `Born` with the one after `Reopened`. They match. The gro
 Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use another filename to create another life. For a one-time demo, run `cargo run --locked -p aionema-research --bin aionema-ledger` and it will use a temporary directory.
 
 [See how the research replay measures choices](research.en.md)
+
+[Run fresh inference with your model provider](providers.en.md)

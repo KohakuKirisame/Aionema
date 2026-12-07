@@ -31,6 +31,8 @@
 
 **研究者**可以用两种策略回放同一组事件，逐次查看模型看到了什么、调用了几次、哪些回复实际送达。[进入科研使用指南](docs/guides/research.zh-CN.md)
 
-当前 P0b 在本机运行，使用合成事件、固定模型选择和模拟发送器。在线聊天和可选的 MaiBot 主体导入属于后续集成。
+**用自己的模型遇见 Aster。** 同一段群聊可以交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管的 OpenAI 兼容服务。每次选择都能查到具体模型和服务报告的用量。[选择模型服务](docs/guides/providers.zh-CN.md)
+
+默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。在线聊天和可选的 MaiBot 主体导入属于后续集成。
 
 [文档](docs/README.md) · [源码](crates) · [反馈问题](https://github.com/KohakuKirisame/Aionema/issues)
