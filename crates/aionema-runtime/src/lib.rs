@@ -1,1 +1,285 @@
-//! Chronos · Lifecycle, clocks, scheduling, and coordinated state changes.
+//! Native event ingestion, evidence assembly and the boundary around simulated actions.
+
+mod event;
+pub use aionema_memory::SourceKind;
+pub use event::*;
+
+use aionema_life::{Birth, BirthProfile, Scope};
+use aionema_memory::{Fact, Memory, MemoryError};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid birth: {0}")]
+    Birth(&'static str),
+    #[error("unsupported event version {0}")]
+    Version(u16),
+    #[error("an event requires an identifier, a speaker and valid content")]
+    InvalidEvent,
+    #[error("this scope has no current observation grant")]
+    Scope,
+    #[error("an event identifier was reused with different content")]
+    Conflict,
+    #[error("host time moved backwards")]
+    Clock,
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
+    #[error("model failed: {0}")]
+    Model(String),
+    #[error(transparent)]
+    Encoding(#[from] serde_json::Error),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Queued {
+    action: Action,
+    evidence: Vec<String>,
+}
+
+/// Single-subject actor. Operators can inspect its ledger. Models receive only a Context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subject {
+    birth: Birth,
+    gate: Gate,
+    memory: Memory,
+    events: BTreeMap<String, Event>,
+    pending: BTreeSet<String>,
+    outbox: BTreeMap<String, Queued>,
+    trace: Vec<Trace>,
+}
+
+impl Subject {
+    /// Start with empty native storage and append the birth record.
+    pub fn born(profile: BirthProfile, clock: &impl Clock, gate: Gate) -> Result<Self, Error> {
+        Ok(Self {
+            birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
+            gate,
+            memory: Memory::default(),
+            events: BTreeMap::new(),
+            pending: BTreeSet::new(),
+            outbox: BTreeMap::new(),
+            trace: Vec::new(),
+        })
+    }
+
+    pub fn birth(&self) -> &Birth {
+        &self.birth
+    }
+    pub fn event(&self, id: &str) -> Option<&Event> {
+        self.events.get(id)
+    }
+    pub fn memory(&self) -> &Memory {
+        &self.memory
+    }
+    pub fn trace(&self) -> &[Trace] {
+        &self.trace
+    }
+
+    fn grant(&self, scope: &Scope) -> Option<&aionema_life::Grant> {
+        self.birth.profile.grants.iter().find(|g| g.scope == *scope)
+    }
+
+    fn check_time(&self, at: i64) -> Result<(), Error> {
+        if at < self.trace.last().map_or(self.birth.at, |t| t.at) {
+            return Err(Error::Clock);
+        }
+        Ok(())
+    }
+
+    fn log(&mut self, at: i64, id: &str, stage: Stage, evidence: Vec<String>) {
+        self.trace.push(Trace {
+            at,
+            event: id.to_owned(),
+            stage,
+            evidence,
+        });
+    }
+
+    /// The adapter authenticates platform, account and speaker before delivery.
+    /// Identical redelivery is a no-op. A reused ID with different content is rejected.
+    pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool, Error> {
+        let at = clock.now();
+        self.check_time(at)?;
+        if event.version != EVENT_VERSION {
+            return Err(Error::Version(event.version));
+        }
+        if self.grant(&event.scope).is_none() {
+            return Err(Error::Scope);
+        }
+        if let Some(old) = self.events.get(&event.id) {
+            return if *old == event {
+                Ok(false)
+            } else {
+                Err(Error::Conflict)
+            };
+        }
+        let empty_ref = match &event.kind {
+            EventKind::Statement { key, .. } => key.trim().is_empty(),
+            EventKind::Question { key, .. } => key.as_ref().is_some_and(|s| s.trim().is_empty()),
+            EventKind::Answer { question } => question.trim().is_empty(),
+        };
+        if event.id.trim().is_empty()
+            || event.speaker.trim().is_empty()
+            || event.text.trim().is_empty()
+            || empty_ref
+        {
+            return Err(Error::InvalidEvent);
+        }
+
+        let id = event.id.clone();
+        let mut nomination = None;
+        match &event.kind {
+            EventKind::Statement {
+                key,
+                replaces,
+                source,
+            } => {
+                self.memory.record(
+                    Fact {
+                        scope: event.scope.clone(),
+                        key: key.clone(),
+                        value: event.text.clone(),
+                        event: id.clone(),
+                        speaker: event.speaker.clone(),
+                        source: *source,
+                        valid_from: event.platform_time,
+                        recorded_at: at,
+                        version: 0,
+                    },
+                    replaces.as_deref(),
+                )?;
+            }
+            EventKind::Question {
+                key,
+                addressed,
+                deadline,
+            } => {
+                let fact = match self.gate {
+                    Gate::MentionsOnly => None,
+                    Gate::Relevant => key
+                        .as_ref()
+                        .and_then(|k| self.memory.current(&event.scope, k)),
+                };
+                let mut evidence = vec![id.clone()];
+                evidence.extend(fact.map(|f| f.event.clone()));
+                let stage = if at >= *deadline {
+                    Stage::Expired
+                } else if *addressed || fact.is_some() {
+                    self.pending.insert(id.clone());
+                    Stage::Nominated
+                } else {
+                    Stage::Gated
+                };
+                nomination = Some((stage, evidence));
+            }
+            EventKind::Answer { .. } => {}
+        }
+        self.events.insert(id.clone(), event);
+        self.log(at, &id, Stage::Observed, vec![id.clone()]);
+        if let Some((stage, evidence)) = nomination {
+            self.log(at, &id, stage, evidence);
+        }
+        Ok(true)
+    }
+
+    fn context(&self, id: &str) -> Context {
+        let question = &self.events[id];
+        let EventKind::Question { key, .. } = &question.kind else {
+            unreachable!("only questions can be nominated")
+        };
+        let fact = key
+            .as_ref()
+            .and_then(|k| self.memory.current(&question.scope, k))
+            .cloned();
+        Context {
+            question: question.clone(),
+            fact,
+        }
+    }
+
+    fn closed(&self, id: &str, at: i64) -> Option<(Stage, Vec<String>)> {
+        let event = &self.events[id];
+        if let Some(answer) = self.events.values().find(|e| {
+            e.scope == event.scope
+                && matches!(&e.kind, EventKind::Answer { question } if question == id)
+        }) {
+            return Some((Stage::Answered, vec![id.to_owned(), answer.id.clone()]));
+        }
+        if matches!(event.kind, EventKind::Question { deadline, .. } if at >= deadline) {
+            return Some((Stage::Expired, vec![id.to_owned()]));
+        }
+        None
+    }
+
+    pub fn decide(
+        &mut self,
+        id: &str,
+        clock: &impl Clock,
+        model: &mut impl Model,
+    ) -> Result<(), Error> {
+        let at = clock.now();
+        self.check_time(at)?;
+        if !self.pending.contains(id) {
+            return Ok(());
+        }
+        if let Some((stage, evidence)) = self.closed(id, at) {
+            self.pending.remove(id);
+            self.log(at, id, stage, evidence);
+            return Ok(());
+        }
+        let context = self.context(id);
+        let evidence = context.evidence();
+        let input_bytes = serde_json::to_vec(&context)?.len();
+        let choice = model.decide(&context).map_err(Error::Model)?;
+        self.pending.remove(id);
+        if let Choice::Reply(text) = &choice {
+            self.outbox.insert(
+                id.to_owned(),
+                Queued {
+                    action: Action {
+                        life_id: self.birth.life_id,
+                        question: id.to_owned(),
+                        scope: context.question.scope,
+                        text: text.clone(),
+                    },
+                    evidence: evidence.clone(),
+                },
+            );
+        }
+        self.log(
+            at,
+            id,
+            Stage::Decision {
+                choice,
+                input_bytes,
+            },
+            evidence,
+        );
+        Ok(())
+    }
+
+    pub fn dispatch(
+        &mut self,
+        id: &str,
+        clock: &impl Clock,
+        sender: &mut impl Sender,
+    ) -> Result<(), Error> {
+        let at = clock.now();
+        self.check_time(at)?;
+        let Some(queued) = self.outbox.remove(id) else {
+            return Ok(());
+        };
+        let (stage, evidence) = if let Some(closed) = self.closed(id, at) {
+            closed
+        } else if !self.grant(&queued.action.scope).is_some_and(|g| g.can_send) {
+            (Stage::SendDenied, queued.evidence)
+        } else if self.context(id).evidence() != queued.evidence {
+            (Stage::EvidenceChanged, self.context(id).evidence())
+        } else {
+            (Stage::Receipt(sender.send(&queued.action)), queued.evidence)
+        };
+        self.log(at, id, stage, evidence);
+        Ok(())
+    }
+}

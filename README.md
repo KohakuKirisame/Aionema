@@ -20,17 +20,23 @@ Aionema is an independent Rust project with its own model of identity, events, a
 
 ## A promise under the stars · 星空下的约定
 
-A month ago, a digital companion offered to bring a star chart. Tonight someone in the group asks, “Who has the chart?” No one mentions the companion by name. Will it notice the question in time? If it remembers the promise, will it speak?
+Aster promises the group a star chart, then corrects its color from red to blue. A month later, someone asks “Who has the chart?” without mentioning Aster. Run the scene twice. The mentions-only policy misses the question. With scoped memory, the question reaches Aster, the corrected promise enters its input, and the simulated sender delivers one reply.
 
-The first study will replay the exchange from the same checkpoint with the promise available or withheld. Each run will record whether the question reached the companion, which evidence entered the model’s input, and whether it answered, waited, or stayed silent.
+恒宇的原生主体 Aster 答应给群友带星图，随后把颜色从红色更正为蓝色。一个月后，有人问「星图在谁那里？」，没有点名。用两种策略重放这段对话，只看点名会漏掉提问；启用记忆提名，Aster 会看到问题，带着更正后的承诺作出选择，模拟发送器也会留下回执。
 
-一个月前，它答应带上星图。今晚群里有人问起星图的下落，没有点它的名。它会在话题结束前留意到这句话吗？恒宇的第一个实验将从同一检查点重放这段对话，分别保留或屏蔽那条承诺，记录它是否注意到问题、哪些证据进入了模型，以及它最终选择开口、等待还是沉默。
+```sh
+cargo run --locked -p aionema-research --bin aionema-replay
+```
+
+The replay starts at birth. A controlled clock and fixed model choices let you follow each nomination, refusal, deliberate silence and receipt back to its evidence. Watch a queued reply expire when someone else answers. The experiment log also shows which invitation the platform never delivered.
+
+回放从出生开始。时钟可控，模型选择固定，每次提名、拒绝、主动沉默和发送都有证据可查。你能看到一条排队的回复如何因他人抢先回答而失效，也能从实验日志找到平台漏投的邀请。
 
 ## Workspace · 工作区
 
-The workspace contains six buildable Rust library crates. The table describes their intended roles. The first native milestone is to create a subject in an empty store and replay a synthetic group conversation offline.
+Six Rust crates separate the native subject, memory and runtime from the research tools and optional integrations. The offline replay runs with the synthetic conversation included in this repository.
 
-当前版本是可编译的工作区骨架。首个原生里程碑是从空库创建主体，并用恒宇自己的事件格式离线回放一段合成群聊。
+六个 Rust 包分别承载主体、记忆、运行时、研究工具及可选集成。克隆仓库即可用附带的合成群聊运行离线回放。
 
 | Crate | Intended role · 设计职责 |
 | --- | --- |
