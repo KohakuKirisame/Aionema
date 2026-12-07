@@ -42,7 +42,9 @@ jobs:
       - name: Build native binaries
         run: cargo +1.85.0 build --release --locked --workspace --bins --target ${{ matrix.target }}
       - name: Verify native QQ and Telegram HTTP contracts on loopback
-        run: cargo +1.85.0 test --release --locked -p aionema-gateway --test console --target ${{ matrix.target }} platforms::
+        run: >-
+          cargo +1.85.0 test --release --locked -p aionema-gateway
+          --test console --target ${{ matrix.target }} platforms::
       - name: Assemble archive with corresponding-source link and license notices
         env:
           RUSTUP_TOOLCHAIN: 1.85.0
