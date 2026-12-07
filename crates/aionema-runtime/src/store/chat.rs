@@ -121,7 +121,7 @@ impl Snapshot {
         self.subject.library.history(scope, id).cloned().collect()
     }
 }
-fn native_fact(f: &aionema_memory::Fact) -> Learned {
+pub(crate) fn native_fact(f: &aionema_memory::Fact) -> Learned {
     Learned {
         id: format!("fact:{}", f.key),
         kind: LearnedKind::Memory,
@@ -261,6 +261,9 @@ impl Ledger {
         if self.snapshot()?.subject.grant(scope).is_none() {
             return Err(Error::Scope.into());
         }
+        if governance::erased(&self.connection, scope, id)? {
+            return Ok(true);
+        }
         let stored: Option<String> = self
             .connection
             .query_row(
@@ -297,6 +300,7 @@ impl Ledger {
                     crate::Stage::Withdrawn,
                     vec![target.clone(), id],
                 );
+                reflection::invalidate(tx, &target)?;
                 study::invalidate(tx, &target)?;
                 retire_media(tx, s, &target)?;
             }

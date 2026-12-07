@@ -24,6 +24,8 @@ pub struct Goal {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Motivation {
+    #[serde(default)]
+    last_id: u64,
     goals: Vec<Goal>,
 }
 
@@ -45,7 +47,11 @@ impl Motivation {
         {
             return None;
         }
-        let id = self.goals.len() as u64 + 1;
+        let id = self
+            .last_id
+            .max(self.goals.iter().map(|g| g.id).max().unwrap_or(0))
+            + 1;
+        self.last_id = id;
         self.goals.push(Goal {
             id,
             scope: source.scope.clone(),
@@ -72,6 +78,13 @@ impl Motivation {
         true
     }
 
+    pub fn erase(&mut self, scope: &Scope, ids: &std::collections::BTreeSet<String>) {
+        self.last_id = self
+            .last_id
+            .max(self.goals.iter().map(|g| g.id).max().unwrap_or(0));
+        self.goals
+            .retain(|g| g.scope != *scope || !g.evidence.iter().any(|id| ids.contains(id)));
+    }
     pub fn withdraw(&mut self, scope: &Scope, evidence: &str) {
         for goal in self
             .goals

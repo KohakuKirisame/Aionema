@@ -1,0 +1,248 @@
+//! Evidence-scoped erasure. Tombstones fence retries while external copies
+//! remain the responsibility of their respective storage owners.
+use super::*;
+use crate::{EventKind, Stage};
+use aionema_life::Scope;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+
+fn fingerprint(scope: &Scope, id: &str) -> Result<String> {
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(scope, id))?)
+    ))
+}
+pub(super) fn erased(db: &Connection, scope: &Scope, id: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM erased_sources WHERE fingerprint=?1)",
+        [fingerprint(scope, id)?],
+        |row| row.get(0),
+    )?)
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Erasure {
+    pub already_erased: bool,
+    pub removed_observations: usize,
+    pub removed_checkpoints: usize,
+    pub removed_reflections: usize,
+    pub removed_research_sessions: usize,
+    pub removed_media: usize,
+    pub wal_truncated: bool,
+    pub external_backups: &'static str,
+}
+
+fn dependencies(
+    subject: &mut Subject,
+    scope: &Scope,
+    id: &str,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut roots = BTreeSet::from([id.to_owned()]);
+    loop {
+        let before = roots.len();
+        for key in roots.clone() {
+            roots.extend(subject.memory.erase_lineage(scope, &key));
+        }
+        for event in subject.events.values().filter(|e| e.scope == *scope) {
+            let refers = match &event.kind {
+                EventKind::Message {
+                    reply_to: Some(link),
+                    ..
+                } => link.event.as_ref().is_some_and(|id| roots.contains(id)),
+                EventKind::FollowUp { question }
+                | EventKind::Answer { question }
+                | EventKind::Withdraw { question } => roots.contains(question),
+                _ => false,
+            };
+            if refers {
+                roots.insert(event.id.clone());
+            }
+        }
+        let mut tainted = roots.clone();
+        for row in subject.trace() {
+            if matches!(row.stage, Stage::Decision { .. })
+                && row.evidence.iter().any(|id| tainted.contains(id))
+            {
+                tainted.insert(row.event.clone());
+            }
+        }
+        for source in subject.library.erase_derived(scope, &tainted) {
+            if subject
+                .event(&source)
+                .is_some_and(|e| matches!(e.kind, EventKind::ResearchRevision { .. }))
+            {
+                roots.insert(source.clone());
+                tainted.insert(source);
+            }
+        }
+        if roots.len() == before {
+            return (roots, tainted);
+        }
+    }
+}
+
+fn purge_unreferenced_media(
+    tx: &Transaction<'_>,
+    state: &Snapshot,
+    scope: &Scope,
+    encoded: &str,
+) -> Result<usize> {
+    let mut keep = state.subject.library.media_digests(scope);
+    for e in state
+        .subject
+        .events
+        .values()
+        .filter(|e| e.scope == *scope && !state.subject.withdrawn(&e.id))
+    {
+        if let EventKind::Message { media: Some(m), .. } = &e.kind {
+            keep.insert(m.digest.clone());
+        }
+    }
+    let mut stmt = tx.prepare("SELECT digest FROM chat_media WHERE scope=?1")?;
+    let digests = stmt
+        .query_map([encoded], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut removed = 0;
+    for digest in digests.into_iter().filter(|d| !keep.contains(d)) {
+        removed += tx.execute(
+            "DELETE FROM chat_media WHERE scope=?1 AND digest=?2",
+            params![encoded, digest],
+        )?;
+    }
+    Ok(removed)
+}
+
+fn purge_checkpoints(
+    tx: &Transaction<'_>,
+    scope: &Scope,
+    roots: &BTreeSet<String>,
+) -> Result<usize> {
+    let mut query = tx.prepare("SELECT revision,snapshot FROM checkpoints")?;
+    let records = query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    let mut affected = Vec::new();
+    for row in records {
+        let (revision, json) = row?;
+        let snapshot = Ledger::decode(&json)?;
+        if roots
+            .iter()
+            .any(|id| snapshot.event(id).is_some_and(|e| e.scope == *scope))
+        {
+            affected.push(revision);
+        }
+    }
+    drop(query);
+    for revision in &affected {
+        tx.execute(
+            "DELETE FROM research_sessions WHERE json_extract(spec,'$.checkpoint')=?1",
+            [revision],
+        )?;
+        tx.execute("DELETE FROM checkpoints WHERE revision=?1", [revision])?;
+    }
+    Ok(affected.len())
+}
+
+fn erase_in(
+    tx: &Transaction<'_>,
+    s: &mut Snapshot,
+    expected: LifeId,
+    scope: &Scope,
+    id: &str,
+    at: i64,
+) -> Result<(Erasure, bool)> {
+    if s.birth().life_id != expected {
+        return Err(Error::Scope.into());
+    }
+    let mut r = Erasure {
+        already_erased: false,
+        removed_observations: 0,
+        removed_checkpoints: 0,
+        removed_reflections: 0,
+        removed_research_sessions: 0,
+        removed_media: 0,
+        wal_truncated: false,
+        external_backups: "unverified",
+    };
+    if erased(tx, scope, id)? {
+        r.already_erased = true;
+        return Ok((r, false));
+    }
+    if !s.event(id).is_some_and(|e| e.scope == *scope) {
+        return Err(StoreError::Research("unknown evidence in this scope"));
+    }
+    let sessions_before = tx.query_row(
+        "SELECT count(*) FROM research_sessions",
+        [],
+        attention::unsigned_count,
+    )?;
+    let (roots, tainted) = dependencies(&mut s.subject, scope, id);
+    s.subject
+        .extracts
+        .retain(|v| v.scope != *scope || !tainted.iter().any(|id| v.depends_on(id)));
+    s.subject.character.erase(scope, &tainted);
+    s.subject.motivation.erase(scope, &tainted);
+    s.subject.pending.retain(|key| !tainted.contains(key));
+    s.subject.outbox.retain(|key, q| {
+        !tainted.contains(key)
+            && !q
+                .evidence
+                .iter()
+                .chain(q.expected_evidence.iter().flatten())
+                .any(|id| tainted.contains(id))
+    });
+    s.subject.trace.retain(|row| {
+        !roots.contains(&row.event)
+            && (row.stage == Stage::Observed
+                || (!tainted.contains(&row.event)
+                    && !row.evidence.iter().any(|id| tainted.contains(id))))
+    });
+    for key in &roots {
+        tx.execute(
+            "INSERT OR IGNORE INTO erased_sources VALUES(?1,?2)",
+            params![fingerprint(scope, key)?, at],
+        )?;
+        tx.execute("DELETE FROM platform_ingress WHERE event=?1", [key])?;
+        r.removed_observations += usize::from(s.subject.events.remove(key).is_some());
+    }
+    let encoded = serde_json::to_string(scope)?;
+    r.removed_media = purge_unreferenced_media(tx, s, scope, &encoded)?;
+    for key in &tainted {
+        tx.execute("DELETE FROM deliveries WHERE question=?1", [key])?;
+        study::invalidate(tx, key)?;
+        r.removed_reflections += tx.execute(
+            "DELETE FROM reflections WHERE scope=?1
+            AND EXISTS(SELECT 1 FROM json_each(reflections.basis) WHERE value=?2)",
+            params![encoded, key],
+        )?;
+    }
+    r.removed_checkpoints = purge_checkpoints(tx, scope, &roots)?;
+    let sessions_after = tx.query_row(
+        "SELECT count(*) FROM research_sessions",
+        [],
+        attention::unsigned_count,
+    )?;
+    r.removed_research_sessions = (sessions_before - sessions_after) as usize;
+    if let Some(a) = &mut s.attention {
+        a.forget_hot(&tainted);
+        a.remeasure(&s.subject, tx)?;
+    }
+    Ok((r, true))
+}
+
+impl Ledger {
+    pub fn erase_evidence(
+        &mut self,
+        expected: LifeId,
+        scope: &Scope,
+        id: &str,
+        clock: &impl Clock,
+    ) -> Result<Erasure> {
+        let mut report = self.transact(clock, "erase_evidence", true, |tx, s, at| {
+            erase_in(tx, s, expected, scope, id, at)
+        })?;
+        let busy: i64 = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+        report.wal_truncated = busy == 0;
+        Ok(report)
+    }
+}

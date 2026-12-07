@@ -65,6 +65,7 @@ fn only_granted_contexts_can_reach_an_http_provider() {
     let model = ApiModel::connect("local", p, vec![group.clone()], |_| None).unwrap();
     let mut context = Context {
         chat: None,
+        consolidated: Vec::new(),
         question: Event {
             version: EVENT_VERSION,
             id: "ask".into(),
@@ -189,6 +190,7 @@ fn budget_quotes_count_the_authorized_full_payload_with_the_selected_protocol() 
         .unwrap();
         let ctx = Context {
             chat: None,
+            consolidated: Vec::new(),
             question: Event {
                 version: 1,
                 id: "ask".into(),

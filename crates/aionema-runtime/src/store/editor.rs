@@ -564,6 +564,8 @@ impl Ledger {
                 s.subject.library.repair(rev.item.clone(),rev.base_version,&eid,at).map_err(denied)?;
             }
             s.subject.events.insert(eid.clone(),record);s.subject.log(at,&eid,Stage::Observed,vec![eid.clone()]);
+            s.subject.extracts.retain(|entry| entry.scope != *scope || !entry.sources.iter().any(|v| v.item == id));
+            reflection::invalidate_item(tx,scope,id)?;
             // Drop views derived from the replaced object, including previews and queued edits.
             tx.execute("DELETE FROM research_sessions WHERE json_extract(spec,'$.scope')=json(?1) AND EXISTS
                 (SELECT 1 FROM json_each(research_sessions.spec,'$.objects') x WHERE json_extract(x.value,'$.catalog')=?2)",params![scoped,id])?;

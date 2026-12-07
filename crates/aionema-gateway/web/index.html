@@ -180,7 +180,10 @@
               <span class="sub" id="library-room"></span>
               <h1 id="library-title">学习目录</h1>
             </div>
-            <button id="research-start" type="button">开启研究模式</button>
+            <div class="rowhead">
+              <button id="reflect-open" type="button">反思作业</button
+              ><button id="research-start" type="button">开启研究模式</button>
+            </div>
           </div>
           <div class="filters">
             <label for="kind" class="sr">资料类型</label
@@ -232,6 +235,30 @@
         </section>
       </main>
     </div>
+    <dialog id="reflect-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭反思作业">×</button>
+      </form>
+      <h2>反思作业</h2>
+      <form id="reflect-form" class="fields">
+        <label
+          >作业类型<select name="kind">
+            <option value="consolidation">巩固</option>
+            <option value="counterfactual">反事实</option>
+            <option value="imagination">想象</option>
+            <option value="autobiography">自传反思</option>
+          </select></label
+        >
+        <label>主题<input name="topic" maxlength="160" required /></label>
+        <fieldset>
+          <legend>选择本会话的来源</legend>
+          <div id="reflect-sources"></div>
+        </fieldset>
+        <button class="primary" type="submit">加入队列</button>
+      </form>
+      <p id="reflect-notice" class="feedback" role="status"></p>
+      <div id="reflect-list"></div>
+    </dialog>
     <dialog id="research-dialog">
       <form method="dialog" class="dialog-close">
         <button aria-label="取消开启">×</button>

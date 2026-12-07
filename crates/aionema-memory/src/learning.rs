@@ -73,6 +73,28 @@ pub struct Library {
 }
 
 impl Library {
+    pub fn erase_derived(
+        &mut self,
+        scope: &Scope,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Vec<String> {
+        let items: std::collections::BTreeSet<_> = self
+            .versions
+            .iter()
+            .filter(|v| v.scope == *scope && v.evidence.iter().any(|id| ids.contains(id)))
+            .map(|v| v.id.clone())
+            .collect();
+        let mut sources = std::collections::BTreeSet::new();
+        self.versions.retain(|v| {
+            if v.scope == *scope && items.contains(&v.id) {
+                sources.extend(v.evidence.iter().cloned());
+                false
+            } else {
+                true
+            }
+        });
+        sources.into_iter().collect()
+    }
     pub fn withdraw(&mut self, scope: &Scope, id: &str) {
         self.versions
             .retain(|v| v.scope != *scope || !v.evidence.iter().any(|e| e == id));
@@ -99,6 +121,13 @@ impl Library {
         Ok(())
     }
 
+    pub fn media_digests(&self, scope: &Scope) -> std::collections::BTreeSet<String> {
+        self.versions
+            .iter()
+            .filter(|v| v.scope == *scope)
+            .filter_map(|v| v.media.as_ref().map(|m| m.digest.clone()))
+            .collect()
+    }
     pub fn all(&self, scope: &Scope) -> Vec<&Learned> {
         let mut latest = std::collections::BTreeMap::new();
         for v in self.versions.iter().filter(|v| v.scope == *scope) {

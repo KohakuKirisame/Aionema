@@ -38,6 +38,25 @@ function status(text) {
   $("status").hidden = !text;
 }
 function loginView() {
+  repair = null;
+  pending = null;
+  store.research = null;
+  store.messages = [];
+  store.items = [];
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  for (const id of ["model-form", "room-form", "research-form", "reflect-form"])
+    $(id).reset();
+  for (const id of [
+    "detail-body",
+    "repair-diff",
+    "probe-output",
+    "reflect-list",
+    "reflect-sources",
+    "timeline",
+    "library-list",
+  ])
+    $(id).replaceChildren();
+  $("message").value = "";
   $("skip").href = "#token";
   $("skip").textContent = "跳到登录表单";
   $("workspace").hidden = true;
@@ -180,6 +199,7 @@ async function reload() {
   store.research = mode.session;
   $("research-bar").hidden = !mode.session;
   $("research-start").hidden = !!mode.session;
+  $("reflect-open").hidden = !!mode.session;
   $("experiment-name").textContent = mode.session
     ? mode.session.experiment + " · 检查点 " + mode.session.checkpoint
     : "";
@@ -859,3 +879,120 @@ function renderPlatforms() {
     }),
   );
 }
+
+const reflectKinds = {
+  consolidation: "巩固",
+  counterfactual: "反事实",
+  imagination: "想象",
+  autobiography: "自传反思",
+};
+const layers = {
+  extract: "可核验证据",
+  interpretation: "解释",
+  hypothesis: "反事实假设",
+  fiction: "虚构",
+  self_narrative: "自传叙述",
+};
+const phases = {
+  queued: "待运行",
+  running: "运行中",
+  completed: "已完成",
+  cancelled: "已取消",
+  invalidated: "来源失效",
+  expired: "已过期",
+  failed: "运行失败",
+};
+const reflectPath = () =>
+  "/api/rooms/" + encodeURIComponent(store.room) + "/reflections";
+async function reflectionJobs() {
+  const data = await api(reflectPath());
+  const nodes = data.jobs.map((job) => {
+    const box = el("article", undefined, "reflection-job");
+    box.append(
+      el("strong", reflectKinds[job.kind] + " · " + phases[job.phase]),
+    );
+    if (job.report) {
+      for (const p of job.report.passages) {
+        const section = el("div", undefined, "evidence");
+        section.append(
+          el("span", layers[p.layer], "kind"),
+          el("p", p.text, "detail-text"),
+          el("small", p.citations.map((c) => c.quote).join(" / ")),
+        );
+        box.append(section);
+      }
+    }
+    const controls = el("div", undefined, "rowhead");
+    const perform = async (action, provider) => {
+      try {
+        if (action === "run")
+          controls.replaceChildren(
+            el("span", "运行中…"),
+            button("取消作业", () => perform("cancel")),
+          );
+        await api(
+          reflectPath() + "/" + encodeURIComponent(job.id) + "/" + action,
+          "POST",
+          action === "run" ? { provider } : {},
+        );
+        await reflectionJobs();
+      } catch (e) {
+        $("reflect-notice").textContent = e.message;
+        await reflectionJobs();
+      }
+    };
+    if (job.phase === "queued") {
+      controls.append(button("本地规则运行", () => perform("run", "local")));
+      if (store.profiles.by_room?.[store.room])
+        controls.append(
+          button("调用模型一次", () => perform("run", "profile")),
+        );
+    }
+    if (job.phase === "queued" || job.phase === "running")
+      controls.append(button("取消作业", () => perform("cancel")));
+    box.append(controls);
+    return box;
+  });
+  replace("reflect-list", ...nodes);
+}
+$("reflect-open").onclick = async () => {
+  try {
+    const nodes = store.items.map((item) => {
+      const l = el("label", undefined, "source-option");
+      const input = el("input");
+      input.type = "checkbox";
+      input.name = "source";
+      input.value = item.id;
+      l.append(input, document.createTextNode(item.label));
+      return l;
+    });
+    replace("reflect-sources", ...nodes);
+    $("reflect-notice").textContent = "";
+    await reflectionJobs();
+    $("reflect-dialog").showModal();
+  } catch (e) {
+    status(e.message);
+  }
+};
+$("reflect-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.currentTarget,
+    d = new FormData(f),
+    objects = d.getAll("source");
+  if (!objects.length) {
+    $("reflect-notice").textContent = "请至少选择一项来源。";
+    return;
+  }
+  try {
+    await api(reflectPath(), "POST", {
+      kind: d.get("kind"),
+      topic: d.get("topic"),
+      objects,
+      max_passages: 2,
+    });
+    $("reflect-notice").textContent = "";
+    await reflectionJobs();
+  } catch (err) {
+    $("reflect-notice").textContent = err.message;
+  }
+};

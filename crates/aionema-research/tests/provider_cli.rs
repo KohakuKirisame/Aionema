@@ -336,3 +336,56 @@ fn timeout_and_profile_errors_are_actionable() {
             .contains("credential")
     );
 }
+
+#[test]
+fn fresh_reflection_inference_uses_scoped_materials_and_keeps_each_output_layer() {
+    let source = "I will bring the blue chart.";
+    let answers = [
+        source,
+        "What if the blue chart stayed home?",
+        "A fictional sky folds around the paper.",
+        "I remember preparing the chart.",
+    ];
+    let responses=answers.into_iter().map(|text|http("200 OK",generation("openai_compatible",
+        json!({"passages":[{"text":text,"citations":[{"item":"fact:star chart","quote":source}]}]})))).collect();
+    let service = Service::start(responses, Duration::ZERO);
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("profiles.json");
+    std::fs::write(
+        &config,
+        json!({"providers":{"reflect":{
+        "provider":"openai_compatible","model":"reflect-model","base_url":service.base}}})
+        .to_string(),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_aionema-reflect"))
+        .arg("--api")
+        .arg(config)
+        .arg("reflect")
+        .env("no_proxy", "127.0.0.1")
+        .env("NO_PROXY", "127.0.0.1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    for (job, layer) in report["evaluated"]["jobs"].as_array().unwrap().iter().zip([
+        "extract",
+        "hypothesis",
+        "fiction",
+        "self_narrative",
+    ]) {
+        assert_eq!(job["passages"][0]["layer"], layer);
+        assert_eq!(job["model"]["template"], "isolated-reflection-v1");
+    }
+    let requests = service.worker.join().unwrap();
+    assert_eq!(requests.len(), 4);
+    for req in requests {
+        let text = req.body["messages"][1]["content"].as_str().unwrap();
+        assert!(text.contains(source));
+        assert!(!text.contains("attic") && !text.contains("red chart"));
+    }
+}

@@ -250,6 +250,7 @@ pub fn limits(online_tokens: u64) -> Limits {
         calls_per_group_per_day: 18,
         unaddressed_replies_per_group_per_day: 2,
         background_jobs_per_day: 3,
+        background_tokens_per_day: 4000,
         batch_ms: 2,
         window_ms: 9,
     }

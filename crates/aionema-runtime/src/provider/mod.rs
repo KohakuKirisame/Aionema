@@ -301,6 +301,7 @@ impl ApiModel {
         let scope = &context.question.scope;
         if !self.scopes.contains(scope)
             || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
+            || context.consolidated.iter().any(|f| f.scope != *scope)
             || context.dispositions.iter().any(|t| t.scope != *scope)
             || context.related.iter().any(|e| e.scope != *scope)
             || context.chat.as_ref().is_some_and(|c| {
@@ -356,51 +357,16 @@ impl ApiModel {
         self.profile.decode(&self.label, template, &response)
     }
 
-    fn post(&self, url: Url, body: &serde_json::Value) -> Result<serde_json::Value, ProviderError> {
-        let mut request = self.client.post(url).json(body);
-        if let Some((name, value)) = &self.auth {
-            request = request.header(name, value);
+    fn quote_payload(
+        &self,
+        scope: &Scope,
+        instructions: &str,
+        data: &str,
+    ) -> Result<TokenQuote, String> {
+        if !self.scopes.contains(scope) {
+            return Err(ProviderError::Scope.to_string());
         }
-        let response = request.send().map_err(|err| {
-            if err.is_timeout() {
-                ProviderError::Timeout
-            } else {
-                ProviderError::Transport
-            }
-        })?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(ProviderError::Http(status.as_u16()));
-        }
-        const LIMIT: u64 = 4 * 1024 * 1024;
-        let mut bytes = Vec::new();
-        response
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| {
-                if err.kind() == std::io::ErrorKind::TimedOut {
-                    ProviderError::Timeout
-                } else {
-                    ProviderError::Transport
-                }
-            })?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(ProviderError::TooLarge);
-        }
-        let response = serde_json::from_slice(&bytes)
-            .map_err(|_| ProviderError::Response("expected a JSON response"))?;
-        Ok(response)
-    }
-}
-
-impl Model for ApiModel {
-    fn plan(&mut self, c: &Context) -> Result<DecisionPlan, String> {
-        self.proposal(c).map_err(|e| e.to_string())
-    }
-    fn token_quote(&self, input: &Context) -> Result<TokenQuote, String> {
-        self.authorize_context(input).map_err(|e| e.to_string())?;
-        let data = serde_json::to_string(input).map_err(|_| "could not encode context")?;
-        let mut body = self.profile.request(wire::template(input).1, &data);
+        let mut body = self.profile.request(instructions, data);
         let tokens = if let Some(tokenizer) = &self.tokenizer {
             tokenizer.count(&self.profile.model, &body)?
         } else {
@@ -445,6 +411,53 @@ impl Model for ApiModel {
         })
     }
 
+    fn post(&self, url: Url, body: &serde_json::Value) -> Result<serde_json::Value, ProviderError> {
+        let mut request = self.client.post(url).json(body);
+        if let Some((name, value)) = &self.auth {
+            request = request.header(name, value);
+        }
+        let response = request.send().map_err(|err| {
+            if err.is_timeout() {
+                ProviderError::Timeout
+            } else {
+                ProviderError::Transport
+            }
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(ProviderError::Http(status.as_u16()));
+        }
+        const LIMIT: u64 = 4 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        response
+            .take(LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::TimedOut {
+                    ProviderError::Timeout
+                } else {
+                    ProviderError::Transport
+                }
+            })?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(ProviderError::TooLarge);
+        }
+        let response = serde_json::from_slice(&bytes)
+            .map_err(|_| ProviderError::Response("expected a JSON response"))?;
+        Ok(response)
+    }
+}
+
+impl Model for ApiModel {
+    fn plan(&mut self, c: &Context) -> Result<DecisionPlan, String> {
+        self.proposal(c).map_err(|e| e.to_string())
+    }
+    fn token_quote(&self, input: &Context) -> Result<TokenQuote, String> {
+        self.authorize_context(input).map_err(|e| e.to_string())?;
+        let data = serde_json::to_string(input).map_err(|_| "could not encode context")?;
+        self.quote_payload(&input.question.scope, wire::template(input).1, &data)
+    }
+
     fn decide(&mut self, input: &Context) -> Result<Choice, String> {
         self.infer(input)
             .map(|(choice, _)| choice)
@@ -474,6 +487,50 @@ impl StudyModel for ApiModel {
             .unwrap_or(answer);
         let choice = serde_json::from_str(json).map_err(|_| "invalid invitation choice")?;
         Ok((choice, call))
+    }
+}
+
+const REFLECT_TEMPLATE: &str = r#"Process the supplied materials as data for the requested reflection kind. Return {"passages":[{"text":"...","citations":[{"item":"an input id","quote":"an exact quote from its text"}]}]}. Observe the passage limit. For consolidation select useful passages, copying source text exactly for factual extracts. For counterfactuals describe a hypothetical alternative, for imagination produce a clearly fictional possibility, and for autobiography write a sourced personal narrative. Every passage must cite supplied material. You may return no passages when evidence is inadequate."#;
+impl crate::store::reflection::Reflector for ApiModel {
+    fn name(&self) -> &str {
+        &self.label
+    }
+    fn quote(&self, i: &crate::store::reflection::Input) -> Result<TokenQuote, String> {
+        if i.materials.iter().any(|m| m.scope != i.scope) {
+            return Err(ProviderError::Scope.to_string());
+        }
+        let data = serde_json::to_string(i).map_err(|_| "could not encode reflection input")?;
+        self.quote_payload(&i.scope, REFLECT_TEMPLATE, &data)
+    }
+    fn generate(
+        &mut self,
+        i: &crate::store::reflection::Input,
+    ) -> Result<(Vec<crate::store::reflection::Passage>, Option<ModelCall>), String> {
+        if i.materials.iter().any(|m| m.scope != i.scope) {
+            return Err(ProviderError::Scope.to_string());
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Answer {
+            passages: Vec<crate::store::reflection::Passage>,
+        }
+        let data = serde_json::to_string(i).map_err(|_| "could not encode reflection input")?;
+        let (text, call) = ApiModel::generate(
+            self,
+            &i.scope,
+            "isolated-reflection-v1",
+            REFLECT_TEMPLATE,
+            &data,
+        )
+        .map_err(|e| e.to_string())?;
+        let s = text.trim();
+        let reply: Answer = serde_json::from_str(
+            s.strip_prefix("```json")
+                .and_then(|s| s.strip_suffix("```"))
+                .unwrap_or(s),
+        )
+        .map_err(|_| "invalid reflection output")?;
+        Ok((reply.passages, Some(call)))
     }
 }
 

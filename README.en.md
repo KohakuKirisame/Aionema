@@ -47,6 +47,10 @@ Aster likes to sing in private. Once, a crowd laughed. Ask it to sing again, thi
 
 Two people ask about the same chart. Aster gets one opportunity to consider both messages. A later answer or withdrawal can close it before the reply goes out. On a quiet tick, Aster can pursue an interest grounded in its own history, rest, or stay quiet. Three native policies let you measure what reaches it in time under the same budget.
 
+## What comes back after sleep?
+
+Available in the P3 source on `main`. Give a background job the group’s old promises and recent observations. It can consolidate verified extracts, explore a counterfactual, imagine a scene or write a personal narrative. Only current, source-backed extracts enter ordinary recall. Correcting a source invalidates the dependent result.
+
 ## Explore the preview
 
 **Chat companion guide** — Meet Aster in the synthetic group and give its memories a database you can open again. [Start with the conversation](docs/guides/chat.en.md)

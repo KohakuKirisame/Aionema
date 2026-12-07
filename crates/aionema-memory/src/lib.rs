@@ -1,6 +1,7 @@
 //! Scoped, versioned statements with their original evidence.
 
 pub mod learning;
+pub mod reflection;
 
 use aionema_life::Scope;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,26 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Erase the full assertion history of an affected key. Removing the
+    /// most recent revision must not make its superseded assertion current.
+    pub fn erase_lineage(&mut self, scope: &Scope, event: &str) -> Vec<String> {
+        let keys: std::collections::BTreeSet<_> = self
+            .versions
+            .iter()
+            .filter(|v| v.scope == *scope && v.event == event)
+            .map(|v| v.key.clone())
+            .collect();
+        let mut removed = vec![];
+        self.versions.retain(|v| {
+            if v.scope == *scope && keys.contains(&v.key) {
+                removed.push(v.event.clone());
+                false
+            } else {
+                true
+            }
+        });
+        removed
+    }
     pub fn current(&self, scope: &Scope, key: &str) -> Option<&Fact> {
         self.versions
             .iter()

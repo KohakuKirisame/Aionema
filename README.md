@@ -71,6 +71,14 @@ Give five branches of one checkpoint the same invitation. Hide the experience of
 
 A follow-up about the chart belongs to the same conversation. Aster can consider both messages together, stay quiet when invited, and drop a queued reply when someone else answers. Compare three attention policies on the same stream and token budget.
 
+## 睡眠中的记忆 · Memory during sleep
+
+P3 主线源码 · Available in the P3 source on `main`.
+
+反思作业可以整理有来源的原话，也可以提出假设、想象或自传叙述。主线只会按当前来源取回核验过的摘录。撤回证据后，相关作业和派生索引会失效。
+
+Aster can revisit a promise while asleep. An extract can be recalled with its source. A counterfactual or imagined scene stays in its own record. Background work can be cancelled while it is running.
+
 ## 从这里开始 · Start here
 
 | 想做什么 · What brings you here? | 简体中文 | English |

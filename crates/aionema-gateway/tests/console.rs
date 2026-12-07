@@ -820,3 +820,69 @@ fn network_users_can_retrieve_the_license_and_find_source_from_chat() {
 }
 
 mod platforms;
+
+#[test]
+fn operator_jobs_show_separate_layers_and_governance_erases_sticker_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::start(dir.path());
+    let state = host.info();
+    let room = state["rooms"][0]["id"].as_str().unwrap();
+    host.send(room, "image", "night-sky", Some(PNG));
+    let item = host
+        .catalog(room)
+        .into_iter()
+        .find(|i| i["kind"] == "sticker")
+        .unwrap();
+    let media = item["media"]["digest"].as_str().unwrap();
+    let jobs = format!("/api/rooms/{room}/reflections");
+    let queue = host
+        .post(
+            &jobs,
+            json!({"kind":"imagination","topic":"a new sky","objects":[item["id"]]}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let id = queue["id"].as_str().unwrap();
+    let report = host
+        .post(&format!("{jobs}/{id}/run"), json!({"provider":"local"}))
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(report["passages"][0]["layer"], "fiction");
+    let evidence = item["evidence"][0].as_str().unwrap();
+    let erase = Command::new(env!("CARGO_BIN_EXE_aionema"))
+        .args([
+            "erase-event",
+            room,
+            evidence,
+            state["life"].as_str().unwrap(),
+        ])
+        .env("AIONEMA_DATA", dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        erase.status.success(),
+        "{}",
+        String::from_utf8_lossy(&erase.stderr)
+    );
+    let counts: Value = serde_json::from_slice(&erase.stdout).unwrap();
+    assert_eq!(counts["removed_media"], 1);
+    assert_eq!(counts["removed_reflections"], 1);
+    assert_eq!(
+        host.get(&format!("/api/rooms/{room}/media/{media}"))
+            .status(),
+        404
+    );
+    assert!(host.catalog(room).is_empty());
+    assert!(
+        host.get(&jobs).json::<Value>().unwrap()["jobs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let duplicate = host.post(
+        &format!("/api/rooms/{room}/messages"),
+        json!({"id":"image","text":"night-sky","attachment":PNG}),
+    );
+    assert_eq!(duplicate.status(), 409);
+    assert!(host.catalog(room).is_empty());
+}

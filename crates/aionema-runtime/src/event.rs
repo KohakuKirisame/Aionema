@@ -105,6 +105,8 @@ pub struct ChatView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consolidated: Vec<Learned>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatView>,
     pub question: Event,
@@ -121,6 +123,11 @@ impl Context {
         ids.extend(self.fact.iter().map(|f| f.event.clone()));
         ids.extend(self.related.iter().map(|e| e.id.clone()));
         for id in self.dispositions.iter().flat_map(|t| &t.evidence) {
+            if !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        for id in self.consolidated.iter().flat_map(|x| &x.evidence) {
             if !ids.contains(id) {
                 ids.push(id.clone());
             }

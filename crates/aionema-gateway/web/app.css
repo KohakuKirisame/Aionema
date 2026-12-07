@@ -989,3 +989,26 @@ dialog::backdrop {
   padding: 8px 10px;
   overflow-wrap: anywhere;
 }
+
+.fields fieldset {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  max-height: 160px;
+  overflow: auto;
+}
+.fields label.source-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-weight: 400;
+}
+.reflection-job {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.reflection-job .rowhead,
+.section-head .rowhead {
+  flex-wrap: wrap;
+}

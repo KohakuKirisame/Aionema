@@ -1,6 +1,7 @@
 //! Offline experiments with native observations, a controlled clock and a simulated sender.
 
 pub mod attention;
+pub mod reflection;
 pub mod singing;
 pub mod star_chart;
 

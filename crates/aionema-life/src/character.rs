@@ -131,6 +131,13 @@ impl Character {
         Ok(())
     }
 
+    pub fn erase(&mut self, scope: &Scope, ids: &std::collections::BTreeSet<String>) {
+        for id in ids {
+            self.withdraw(scope, id);
+        }
+        self.traits
+            .retain(|t| t.scope != *scope || !t.contributions.is_empty());
+    }
     pub fn withdraw(&mut self, scope: &Scope, event: &str) {
         for item in self.traits.iter_mut().filter(|t| t.scope == *scope) {
             let previous = item.contributions.len();

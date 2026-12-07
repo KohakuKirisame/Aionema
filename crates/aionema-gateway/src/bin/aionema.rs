@@ -7,7 +7,7 @@ use aionema_gateway::{
 };
 use std::{io::Write, net::SocketAddr};
 
-const HELP: &str = "Usage: aionema serve | launch | health | --version | admin add NAME | admin revoke NAME\nAIONEMA_DATA selects the data directory. AIONEMA_LISTEN defaults to 127.0.0.1:8787.";
+const HELP: &str = "Usage: aionema serve | launch | health | --version | admin add NAME | admin revoke NAME | erase-event ROOM_ID EVENT_ID LIFE_ID\nAIONEMA_DATA selects the data directory. AIONEMA_LISTEN defaults to 127.0.0.1:8787.";
 async fn stopping() {
     #[cfg(unix)]
     {
@@ -54,8 +54,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let local_data = launch::data_path(false);
-    let packaged_admin =
-        args.first().is_some_and(|s| s == "admin") && !Settings::path(&local_data).is_file();
+    let packaged_admin = args
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "admin" | "erase-event"))
+        && !Settings::path(&local_data).is_file();
     let data = launch::data_path(launcher || packaged_admin);
     match args.as_slice() {
         [] | [_] if args.is_empty() || args[0] == "serve" || launcher => {
@@ -72,12 +74,62 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if launcher {
                 launch::open_browser(listener.local_addr()?);
             }
+            let every = std::env::var("AIONEMA_REFLECTION_INTERVAL_SECONDS")
+                .ok()
+                .map(|v| v.parse::<u64>())
+                .transpose()?
+                .unwrap_or(0);
+            let worker = if every > 0 {
+                let folder = data.clone();
+                Some(tokio::spawn(async move {
+                    let mut first = 0_usize;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(every)).await;
+                        let path = folder.clone();
+                        let result = tokio::task::spawn_blocking(move || {
+                            aionema_gateway::maintenance(&path, first)
+                        })
+                        .await;
+                        if !matches!(
+                            result,
+                            Ok(Ok(()))
+                                | Ok(Err(HostError::Store(
+                                    aionema_runtime::store::StoreError::Budget(_)
+                                )))
+                        ) {
+                            eprintln!("A local maintenance wake could not complete.");
+                        }
+                        first = first.wrapping_add(1);
+                    }
+                }))
+            } else {
+                None
+            };
             axum::serve(
                 listener,
                 router(App::new(data, std::env::var("AIONEMA_GATEWAY_TOKEN").ok())?),
             )
             .with_graceful_shutdown(stopping())
             .await?;
+            if let Some(worker) = worker {
+                worker.abort();
+                let _ = worker.await;
+            }
+        }
+        [cmd, room, event, life] if cmd == "erase-event" => {
+            let mut db = aionema_runtime::store::Ledger::open(aionema_gateway::life_path(&data))?;
+            let scope = aionema_gateway::resolve(&db, room)?;
+            let life = serde_json::from_value(serde_json::Value::String(life.clone()))
+                .map_err(|_| HostError::Bad("expected the exact LifeId"))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&db.erase_evidence(
+                    life,
+                    &scope,
+                    event,
+                    &aionema_gateway::WallClock
+                )?)?
+            );
         }
         [cmd, op, name] if cmd == "admin" && Settings::path(&data).is_file() => {
             let mut settings = Settings::open(&Settings::path(&data))?;

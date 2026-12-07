@@ -78,4 +78,20 @@ Read `timely_decisions` against `labeled_opportunities`, then compare deliberate
 
 The life clock records wall time, logical revision and the active time witnessed by a live actor lease. Rest, sleep and suspension revoke the sending lease. Restarting cannot add the offline wall-clock gap to active time. Archived lives restore into suspension. Terminal retirement requires identity confirmation.
 
+## Reflect on authorized evidence
+
+Open **学习目录 → 反思作业** in a mainline conversation. Select sources and a kind, name the topic and queue the job. A local rule run costs no API calls. **调用模型一次** uses the profile authorized for that conversation. Jobs can run in Active or Sleeping state. A cancellation or a changed source fences an in-flight result. A stopped life admits no new jobs.
+
+Set `AIONEMA_REFLECTION_INTERVAL_SECONDS` to opt into periodic local maintenance. Each wake handles at most one conversation. A given set of source versions is consolidated once, including across restart. The worker uses local rules and pauses with the life.
+
+The lab command compares a two-passage recent window with a source-aware consolidation on the same synthetic evidence. It also exercises counterfactual, imagination and autobiography jobs. The report records source quotes, output layer, worker elapsed time, bytes and any reported token counts.
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-reflect
+```
+
+Append `-- --api providers.local.json openai` to evaluate a configured model with four fresh calls. A verbatim, cited extract can enter ordinary scoped recall. Interpretations, hypotheses, fiction and personal narratives stay typed separately.
+
+The local deployer command `aionema erase-event ROOM_ID EVENT_ID LIFE_ID` permanently erases the selected evidence, affected assertion history, dependent records and checkpoints from this ledger. Run it only with the intended IDs. It retains a hashed tombstone against redelivery and reports SQLite WAL checkpoint status. Previously exported copies and external backups have separate storage owners.
+
 [Run fresh inference with your model provider](providers.en.md)

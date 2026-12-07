@@ -65,6 +65,8 @@ pub struct Subject {
     grants: Option<Vec<aionema_life::Grant>>,
     gate: Gate,
     memory: Memory,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    extracts: Vec<aionema_memory::reflection::IndexEntry>,
     #[serde(default)]
     library: aionema_memory::learning::Library,
     #[serde(default)]
@@ -85,6 +87,7 @@ impl Subject {
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
             memory: Memory::default(),
+            extracts: vec![],
             library: Default::default(),
             character: Character::default(),
             motivation: Motivation::default(),
@@ -208,6 +211,8 @@ impl Subject {
         match &event.kind {
             EventKind::Withdraw { question } => {
                 self.library.withdraw(&event.scope, question);
+                self.extracts
+                    .retain(|v| v.scope != event.scope || !v.depends_on(question));
             }
             EventKind::Message {
                 display,
@@ -253,6 +258,8 @@ impl Subject {
                     replaces.as_deref(),
                 )?;
                 if let Some(id) = replaces {
+                    self.extracts
+                        .retain(|v| v.scope != event.scope || !v.depends_on(id));
                     self.character.withdraw(&event.scope, id);
                     self.motivation.withdraw(&event.scope, id);
                 }
@@ -331,7 +338,9 @@ impl Subject {
                     .recall(&question.scope, &question.speaker, &question.text),
             }
         });
+        let consolidated = self.recall_extracts(&question.scope, &question.text);
         Context {
+            consolidated,
             chat,
             related: vec![],
             dispositions,

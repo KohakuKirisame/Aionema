@@ -8,6 +8,42 @@ impl Subject {
             .any(|e| matches!(&e.kind,EventKind::Withdraw{question} if question==id))
     }
 
+    fn reflection_source(&self, scope: &Scope, id: &str) -> Option<Learned> {
+        if let Some(key) = id.strip_prefix("fact:") {
+            self.memory
+                .current(scope, key)
+                .map(crate::store::chat::native_fact)
+        } else {
+            self.library.get(scope, id).cloned()
+        }
+    }
+
+    pub fn recall_extracts(&self, scope: &Scope, query: &str) -> Vec<Learned> {
+        let query = query.to_lowercase();
+        let mut out = Vec::new();
+        for row in self.extracts.iter().rev().filter(|v| v.scope == *scope) {
+            if !row.sources.iter().all(|s| {
+                self.reflection_source(scope, &s.item)
+                    .is_some_and(|v| v.version == s.version && v.evidence == s.evidence)
+            }) {
+                continue;
+            }
+            for item in row
+                .items
+                .iter()
+                .filter_map(|id| self.reflection_source(scope, id))
+            {
+                if query.contains(&item.label.to_lowercase()) {
+                    out.push(item);
+                    if out.len() == 3 {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub fn learned(&self, scope: &Scope) -> Vec<&Learned> {
         self.library.all(scope)
     }

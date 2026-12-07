@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.title="Aionema 恒宇" \
       org.opencontainers.image.revision=$REVISION
 RUN groupadd --system --gid 10001 aionema && useradd --system --uid 10001 --gid aionema --home-dir /data aionema \
     && install -d -o aionema -g aionema /data /usr/share/doc/aionema
-COPY --from=build /work/target/release/aionema /work/target/release/aionema-replay /work/target/release/aionema-ledger /work/target/release/aionema-study /work/target/release/aionema-attention /usr/local/bin/
+COPY --from=build /work/target/release/aionema /work/target/release/aionema-replay /work/target/release/aionema-ledger /work/target/release/aionema-study /work/target/release/aionema-attention /work/target/release/aionema-reflect /usr/local/bin/
 COPY --from=build /work/LICENSE /usr/share/doc/aionema/LICENSE
 COPY --from=build /work/packaging-notices/ /usr/share/doc/aionema/
 USER 10001:10001

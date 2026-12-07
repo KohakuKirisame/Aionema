@@ -2,6 +2,7 @@
 
 use super::*;
 mod platforms;
+mod reflection;
 mod research;
 use aionema_runtime::store::chat::{ChatInput, MAX_MEDIA};
 use aionema_runtime::store::editor::EditorIdentity;
@@ -661,6 +662,7 @@ pub fn router(app: App) -> Router {
         .route("/api/rooms/{room}/media/{digest}", get(media))
         .route("/api/profiles", post(save_profile))
         .route("/api/profiles/active", post(select_profile))
+        .merge(reflection::routes())
         .merge(research::routes())
         .route_layer(middleware::from_fn_with_state(app.clone(), admin));
     Router::new()

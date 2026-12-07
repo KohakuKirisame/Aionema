@@ -28,6 +28,8 @@ pub struct Limits {
     pub calls_per_group_per_day: u64,
     pub unaddressed_replies_per_group_per_day: u64,
     pub background_jobs_per_day: u64,
+    #[serde(default)]
+    pub background_tokens_per_day: u64,
     pub batch_ms: i64,
     pub window_ms: i64,
 }
@@ -43,6 +45,8 @@ pub struct DayUse {
     pub tokens: u64,
     pub calls: u64,
     pub background_jobs: u64,
+    #[serde(default)]
+    pub background_tokens: u64,
     pub background_ms: u64,
     pub groups: Vec<GroupUse>,
 }
@@ -425,6 +429,48 @@ impl Attention {
         usage.background_jobs += 1;
         Ok(())
     }
+    pub(super) fn reserve_background(&mut self, at: i64, quote: TokenQuote) -> Result<u64> {
+        let tokens = quote
+            .input
+            .checked_add(quote.max_output)
+            .ok_or(StoreError::Budget("background token overflow"))?;
+        let d = self.days.entry(day(at)).or_default();
+        let charged = d
+            .background_tokens
+            .checked_add(tokens)
+            .ok_or(StoreError::Budget("background token overflow"))?;
+        if tokens > self.limits.turn_tokens || charged > self.limits.background_tokens_per_day {
+            return Err(StoreError::Budget("background token quota"));
+        }
+        d.background_tokens = charged;
+        Ok(tokens)
+    }
+    pub(super) fn settle_background(&mut self, at: i64, reserved: u64, actual: Option<u64>) {
+        let d = self.days.entry(day(at)).or_default();
+        d.background_tokens = d
+            .background_tokens
+            .saturating_sub(reserved)
+            .saturating_add(actual.unwrap_or(reserved));
+    }
+    pub(super) fn forget_hot(&mut self, ids: &std::collections::BTreeSet<String>) {
+        self.topics
+            .retain(|t| !ids.contains(&t.root) && !t.members.iter().any(|id| ids.contains(id)));
+    }
+    pub(super) fn remeasure(&mut self, subject: &Subject, tx: &Transaction<'_>) -> Result<()> {
+        self.retained = 0;
+        self.stored.clear();
+        for e in subject.events.values() {
+            self.storage(e)?;
+        }
+        let mut stmt =
+            tx.prepare("SELECT scope,SUM(length(data)) FROM chat_media GROUP BY scope")?;
+        for entry in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? {
+            let (scope, bytes) = entry?;
+            self.charge_bytes(&serde_json::from_str(&scope)?, bytes as u64)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn finish_background(&mut self, at: i64, ms: u64) {
         self.days.entry(day(at)).or_default().background_ms += ms;
     }
@@ -536,19 +582,7 @@ impl Ledger {
             state.subject.cancel_work(at);
             a.policy = policy;
             a.limits = limits;
-            a.retained = 0;
-            a.stored.clear();
-            for e in state.subject.events.values() {
-                a.storage(e)?;
-            }
-            let mut media =
-                tx.prepare("SELECT scope,SUM(length(data)) FROM chat_media GROUP BY scope")?;
-            let records =
-                media.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
-            for row in records {
-                let (scope, bytes) = row?;
-                a.charge_bytes(&serde_json::from_str(&scope)?, bytes as u64)?;
-            }
+            a.remeasure(&state.subject, tx)?;
             state.attention = Some(a);
             Ok(((), true))
         })

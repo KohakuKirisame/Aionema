@@ -105,6 +105,9 @@ impl Model for LocalChat {
             .iter()
             .any(|key| lower.contains(key));
         if asking {
+            if let Some(item) = c.consolidated.first() {
+                return Ok(Choice::Reply(item.detail.clone()));
+            }
             if (lower.contains("表情") || lower.contains("sticker"))
                 && view.learned.iter().any(|e| e.media.is_some())
             {
@@ -190,4 +193,24 @@ pub fn resolve(ledger: &Ledger, id: &str) -> Result<Scope, HostError> {
         .find(|r| r.id == id)
         .map(|r| r.scope)
         .ok_or(HostError::NotFound)
+}
+
+/// Local-only background maintenance. At most one conversation produces a job per wake.
+pub fn maintenance(data: &Path, start: usize) -> Result<(), HostError> {
+    let mut db = Ledger::open(life_path(data))?;
+    let snapshot = db.snapshot()?;
+    if !matches!(
+        snapshot.lifecycle(),
+        Lifecycle::Active | Lifecycle::Sleeping
+    ) {
+        return Ok(());
+    }
+    let grants = snapshot.grants();
+    for offset in 0..grants.len() {
+        let scope = &grants[(offset + start) % grants.len()].scope;
+        if db.consolidate_if_changed(scope, &WallClock)?.is_some() {
+            break;
+        }
+    }
+    Ok(())
 }

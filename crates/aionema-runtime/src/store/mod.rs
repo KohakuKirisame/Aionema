@@ -5,6 +5,9 @@ pub mod attention;
 pub mod chat;
 mod delivery;
 pub mod editor;
+pub mod governance;
+pub mod reflection;
+pub mod reflection_rules;
 pub mod study;
 
 use super::{Birth, BirthProfile, Clock, Error, Event, Gate, Memory, Model, Subject, Trace};
@@ -190,7 +193,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=5).contains(&version) {
+        if application != APPLICATION || !(1..=6).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -204,6 +207,7 @@ impl Ledger {
         }
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "secure_delete", true)?;
         study::migrate(&mut connection)?;
         Ok(Self { connection })
     }
@@ -298,13 +302,27 @@ impl Ledger {
         operation: &str,
         change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
     ) -> Result<T> {
+        self.transact(clock, operation, false, change)
+    }
+
+    fn transact<T>(
+        &mut self,
+        clock: &impl Clock,
+        operation: &str,
+        governance_clock: bool,
+        change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
+    ) -> Result<T> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut snapshot = Self::read(&tx)?;
-        let at = clock.now();
-        snapshot.check_time(at)?;
         let floor: i64 = tx.query_row("SELECT wall_floor FROM life", [], |r| r.get(0))?;
+        let at = if governance_clock {
+            clock.now().max(floor).max(snapshot.committed_at)
+        } else {
+            clock.now()
+        };
+        snapshot.check_time(at)?;
         if at < floor {
             return Err(Error::Clock.into());
         }
@@ -344,10 +362,15 @@ impl Ledger {
         if next == Lifecycle::Terminated {
             return Err(StoreError::Inactive);
         }
-        self.change(clock, next.operation(), |tx, state, at| {
-            let changed = Self::move_life(tx, state, next, at)?;
-            Ok(((), changed))
-        })
+        self.transact(
+            clock,
+            next.operation(),
+            next == Lifecycle::Suspended,
+            |tx, state, at| {
+                let changed = Self::move_life(tx, state, next, at)?;
+                Ok(((), changed))
+            },
+        )
     }
 
     /// Terminal retirement requires the identity being retired as confirmation.
@@ -379,6 +402,9 @@ impl Ledger {
             | (Archived, Terminated) => {}
             _ => return Err(StoreError::Inactive),
         }
+        if !matches!(next, Active | Sleeping) {
+            tx.execute("UPDATE reflections SET phase='cancelled',ticket=NULL,report=NULL WHERE phase IN ('queued','running')",[])?;
+        }
         if next != Active {
             if let Some(attention) = &mut state.attention {
                 attention.stop(&mut state.subject, at);
@@ -405,6 +431,9 @@ impl Ledger {
         at: i64,
     ) -> Result<bool> {
         state.active()?;
+        if governance::erased(tx, &event.scope, &event.id)? {
+            return Err(StoreError::Research("evidence was erased"));
+        }
         editor::writable(tx, &event.scope, at)?;
         if let super::EventKind::Message {
             media: Some(media), ..
@@ -424,6 +453,7 @@ impl Ledger {
         };
         if changed {
             if let Some(old) = superseded {
+                reflection::invalidate(tx, &old)?;
                 study::invalidate(tx, &old)?;
                 chat::retire_media(tx, state, &old)?;
             }
