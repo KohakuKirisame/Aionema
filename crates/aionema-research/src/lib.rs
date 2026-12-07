@@ -42,6 +42,8 @@ impl MockSender {
     }
 }
 
+impl aionema_runtime::SimulatedSender for MockSender {}
+
 impl Sender for MockSender {
     fn send(&mut self, action: &Action) -> Receipt {
         self.actions
@@ -297,3 +299,6 @@ mod tests {
         assert_eq!(sender.actions().count(), 0);
     }
 }
+
+#[cfg(test)]
+mod ledger_tests;

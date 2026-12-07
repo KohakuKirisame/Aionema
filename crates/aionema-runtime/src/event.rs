@@ -100,9 +100,14 @@ pub trait Sender {
     fn send(&mut self, action: &Action) -> Receipt;
 }
 
+/// In-memory replay accepts only adapters designated for simulation.
+pub trait SimulatedSender: Sender {}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "stage", content = "detail")]
 pub enum Stage {
+    Cancelled,
+    Dispatching,
     Observed,
     Nominated,
     Gated,

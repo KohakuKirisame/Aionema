@@ -1,0 +1,346 @@
+//! Single-host SQLite ledger. Each database is authoritative for one native life.
+
+mod delivery;
+
+use super::{Birth, BirthProfile, Clock, Error, Event, Gate, Memory, Model, Subject, Trace};
+use aionema_life::LifeId;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::Duration;
+use uuid::Uuid;
+
+pub use delivery::{DeliveryStatus, Lease, ReceiptLookup};
+
+const APPLICATION: i32 = 0x41494f4e;
+const FORMAT: u16 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Core(#[from] Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error("birth requires an empty database")]
+    Occupied,
+    #[error("unsupported native storage format")]
+    Format,
+    #[error("WAL mode is unavailable")]
+    Wal,
+    #[error("the life is inactive or the requested lifecycle transition is invalid")]
+    Inactive,
+    #[error("the current lease does not authorize this instance at the handoff time")]
+    Lease,
+    #[error("the revision changed during inference")]
+    Stale,
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lifecycle {
+    Staged,
+    Active,
+    Suspended,
+}
+
+/// A versioned operator view of the committed subject, separate from the sending lease.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    format: u16,
+    revision: i64,
+    committed_at: i64,
+    lifecycle: Lifecycle,
+    subject: Subject,
+}
+
+impl Snapshot {
+    pub fn revision(&self) -> i64 {
+        self.revision
+    }
+    pub fn committed_at(&self) -> i64 {
+        self.committed_at
+    }
+    pub fn lifecycle(&self) -> Lifecycle {
+        self.lifecycle
+    }
+    pub fn birth(&self) -> &Birth {
+        self.subject.birth()
+    }
+    pub fn memory(&self) -> &Memory {
+        self.subject.memory()
+    }
+    pub fn trace(&self) -> &[Trace] {
+        self.subject.trace()
+    }
+    pub fn event(&self, id: &str) -> Option<&Event> {
+        self.subject.event(id)
+    }
+
+    fn active(&self) -> Result<()> {
+        if self.lifecycle != Lifecycle::Active {
+            return Err(StoreError::Inactive);
+        }
+        Ok(())
+    }
+
+    fn check_time(&self, at: i64) -> Result<()> {
+        if at < self.committed_at {
+            return Err(Error::Clock.into());
+        }
+        Ok(())
+    }
+}
+
+struct Timestamp(i64);
+impl Clock for Timestamp {
+    fn now(&self) -> i64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JournalEntry {
+    pub revision: i64,
+    pub at: i64,
+    pub operation: String,
+}
+
+pub struct Ledger {
+    connection: Connection,
+}
+
+impl Ledger {
+    pub fn create(
+        path: impl AsRef<Path>,
+        profile: BirthProfile,
+        clock: &impl Clock,
+        gate: Gate,
+    ) -> Result<Self> {
+        let subject = Subject::born(profile, clock, gate)?;
+        let at = subject.birth().at;
+        let mut connection = Connection::open(path)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let objects: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
+        let application: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if objects != 0 || application != 0 || version != 0 {
+            return Err(StoreError::Occupied);
+        }
+        tx.execute_batch("
+            CREATE TABLE life (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot TEXT NOT NULL,
+                wall_floor INTEGER NOT NULL, generation INTEGER NOT NULL DEFAULT 0, holder TEXT, expires INTEGER
+            );
+            CREATE TABLE journal (revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, operation TEXT NOT NULL);
+            CREATE TABLE checkpoints (revision INTEGER PRIMARY KEY, snapshot TEXT NOT NULL);
+            CREATE TABLE deliveries (question TEXT PRIMARY KEY, status TEXT NOT NULL);
+        ")?;
+        tx.pragma_update(None, "application_id", APPLICATION)?;
+        tx.pragma_update(None, "user_version", FORMAT)?;
+        let snapshot = Snapshot {
+            format: FORMAT,
+            revision: 1,
+            committed_at: at,
+            lifecycle: Lifecycle::Staged,
+            subject,
+        };
+        tx.execute(
+            "INSERT INTO life (singleton, snapshot, wall_floor) VALUES (1, ?1, ?2)",
+            params![serde_json::to_string(&snapshot)?, at],
+        )?;
+        tx.execute("INSERT INTO journal VALUES (1, ?1, 'birth')", [at])?;
+        tx.commit()?;
+        Self::configure(connection)
+    }
+
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let application: i32 =
+            connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
+        let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if application != APPLICATION || version != i64::from(FORMAT) {
+            return Err(StoreError::Format);
+        }
+        Self::configure(connection)
+    }
+
+    fn configure(connection: Connection) -> Result<Self> {
+        connection.busy_timeout(Duration::from_secs(5))?;
+        let mode: String = connection.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+        if mode != "wal" {
+            return Err(StoreError::Wal);
+        }
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        Ok(Self { connection })
+    }
+
+    fn decode(encoded: &str) -> Result<Snapshot> {
+        let snapshot: Snapshot = serde_json::from_str(encoded)?;
+        if snapshot.format != FORMAT {
+            return Err(StoreError::Format);
+        }
+        Ok(snapshot)
+    }
+
+    fn read(connection: &Connection) -> Result<Snapshot> {
+        let encoded: String =
+            connection.query_row("SELECT snapshot FROM life WHERE singleton=1", [], |r| {
+                r.get(0)
+            })?;
+        Self::decode(&encoded)
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        Self::read(&self.connection)
+    }
+
+    pub fn journal(&self) -> Result<Vec<JournalEntry>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT revision, at, operation FROM journal ORDER BY revision")?;
+        let rows = query.query_map([], |r| {
+            Ok(JournalEntry {
+                revision: r.get(0)?,
+                at: r.get(1)?,
+                operation: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Keep a durable, immutable copy of this revision. Credentials live outside the snapshot.
+    pub fn checkpoint(&mut self) -> Result<Snapshot> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let snapshot = Self::read(&tx)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO checkpoints SELECT ?1,snapshot FROM life",
+            [snapshot.revision],
+        )?;
+        tx.commit()?;
+        Ok(snapshot)
+    }
+
+    pub fn load_checkpoint(&self, revision: i64) -> Result<Option<Snapshot>> {
+        let encoded: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT snapshot FROM checkpoints WHERE revision=?1",
+                [revision],
+                |r| r.get(0),
+            )
+            .optional()?;
+        encoded.as_deref().map(Self::decode).transpose()
+    }
+
+    fn change<T>(
+        &mut self,
+        clock: &impl Clock,
+        operation: &str,
+        change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
+    ) -> Result<T> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut snapshot = Self::read(&tx)?;
+        let at = clock.now();
+        snapshot.check_time(at)?;
+        let floor: i64 = tx.query_row("SELECT wall_floor FROM life", [], |r| r.get(0))?;
+        if at < floor {
+            return Err(Error::Clock.into());
+        }
+        if at > floor {
+            tx.execute("UPDATE life SET wall_floor=?1", [at])?;
+        }
+
+        // Retain the time of a rejected request so an observed expiry cannot
+        // revive after a clock rollback, even across a process restart.
+        tx.execute_batch("SAVEPOINT state_change")?;
+        let (result, changed) = match change(&tx, &mut snapshot, at) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                tx.execute_batch("ROLLBACK TO state_change; RELEASE state_change")?;
+                tx.commit()?;
+                return Err(error);
+            }
+        };
+        tx.execute_batch("RELEASE state_change")?;
+        if changed {
+            snapshot.revision += 1;
+            snapshot.committed_at = at;
+            tx.execute(
+                "UPDATE life SET snapshot=?1 WHERE singleton=1",
+                [serde_json::to_string(&snapshot)?],
+            )?;
+            tx.execute(
+                "INSERT INTO journal VALUES (?1, ?2, ?3)",
+                params![snapshot.revision, at, operation],
+            )?;
+        }
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub fn transition(&mut self, next: Lifecycle, clock: &impl Clock) -> Result<()> {
+        let operation = match next {
+            Lifecycle::Staged => "stage",
+            Lifecycle::Active => "activate",
+            Lifecycle::Suspended => "suspend",
+        };
+        self.change(clock, operation, |tx, state, at| {
+            match (state.lifecycle, next) {
+                (Lifecycle::Staged | Lifecycle::Suspended, Lifecycle::Active) => {}
+                (Lifecycle::Active, Lifecycle::Suspended) => {
+                    state.subject.cancel_work(at);
+                    tx.execute("UPDATE life SET holder=NULL, expires=NULL", [])?;
+                }
+                (current, target) if current == target => return Ok(((), false)),
+                _ => return Err(StoreError::Inactive),
+            }
+            state.lifecycle = next;
+            Ok(((), true))
+        })
+    }
+
+    pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
+        self.change(clock, "observe", |_, state, at| {
+            state.active()?;
+            let changed = state.subject.observe(event, &Timestamp(at))?;
+            Ok((changed, changed))
+        })
+    }
+
+    /// Run inference outside the writer transaction. The state owner validates its result at commit.
+    pub fn decide(&mut self, id: &str, clock: &impl Clock, model: &mut impl Model) -> Result<()> {
+        let mut base = self.snapshot()?;
+        base.active()?;
+        base.check_time(clock.now())?;
+        if !base.subject.pending.contains(id) {
+            return Ok(());
+        }
+        base.subject.decide(id, clock, model)?;
+        self.change(clock, "decision", |_, state, at| {
+            state.active()?;
+            if state.revision != base.revision {
+                return Err(StoreError::Stale);
+            }
+            base.subject.check_time(at)?;
+            if let Some(queued) = base.subject.outbox.get(id) {
+                if let Some((stage, evidence)) = base.subject.block_delivery(queued, at) {
+                    base.subject.outbox.remove(id);
+                    base.subject.log(at, id, stage, evidence);
+                }
+            }
+            state.subject = base.subject;
+            Ok(((), true))
+        })
+    }
+}

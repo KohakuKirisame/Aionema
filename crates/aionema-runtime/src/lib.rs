@@ -1,6 +1,7 @@
 //! Native event ingestion, evidence assembly and the boundary around simulated actions.
 
 mod event;
+pub mod store;
 pub use aionema_memory::SourceKind;
 pub use event::*;
 
@@ -159,7 +160,7 @@ impl Subject {
                     Gate::MentionsOnly => None,
                     Gate::Relevant => key
                         .as_ref()
-                        .and_then(|k| self.memory.current(&event.scope, k)),
+                        .and_then(|k| self.memory.as_of(&event.scope, k, at, at)),
                 };
                 let mut evidence = vec![id.clone()];
                 evidence.extend(fact.map(|f| f.event.clone()));
@@ -183,14 +184,14 @@ impl Subject {
         Ok(true)
     }
 
-    fn context(&self, id: &str) -> Context {
+    fn context(&self, id: &str, at: i64) -> Context {
         let question = &self.events[id];
         let EventKind::Question { key, .. } = &question.kind else {
             unreachable!("only questions can be nominated")
         };
         let fact = key
             .as_ref()
-            .and_then(|k| self.memory.current(&question.scope, k))
+            .and_then(|k| self.memory.as_of(&question.scope, k, at, at))
             .cloned();
         Context {
             question: question.clone(),
@@ -228,11 +229,23 @@ impl Subject {
             self.log(at, id, stage, evidence);
             return Ok(());
         }
-        let context = self.context(id);
+        let context = self.context(id, at);
         let evidence = context.evidence();
         let input_bytes = serde_json::to_vec(&context)?.len();
         let choice = model.decide(&context).map_err(Error::Model)?;
+        let finished = clock.now();
+        if finished < at {
+            return Err(Error::Clock);
+        }
         self.pending.remove(id);
+        if let Some((stage, evidence)) = self.closed(id, finished) {
+            self.log(finished, id, stage, evidence);
+            return Ok(());
+        }
+        if self.context(id, finished).evidence() != evidence {
+            self.log(finished, id, Stage::EvidenceChanged, evidence);
+            return Ok(());
+        }
         if let Choice::Reply(text) = &choice {
             self.outbox.insert(
                 id.to_owned(),
@@ -248,7 +261,7 @@ impl Subject {
             );
         }
         self.log(
-            at,
+            finished,
             id,
             Stage::Decision {
                 choice,
@@ -259,26 +272,41 @@ impl Subject {
         Ok(())
     }
 
+    fn block_delivery(&self, queued: &Queued, at: i64) -> Option<(Stage, Vec<String>)> {
+        let id = &queued.action.question;
+        if let Some(closed) = self.closed(id, at) {
+            return Some(closed);
+        }
+        if !self.grant(&queued.action.scope).is_some_and(|g| g.can_send) {
+            return Some((Stage::SendDenied, queued.evidence.clone()));
+        }
+        let current = self.context(id, at).evidence();
+        (current != queued.evidence).then_some((Stage::EvidenceChanged, current))
+    }
+
+    fn cancel_work(&mut self, at: i64) {
+        for id in std::mem::take(&mut self.pending) {
+            self.log(at, &id, Stage::Cancelled, vec![id.clone()]);
+        }
+        for (id, queued) in std::mem::take(&mut self.outbox) {
+            self.log(at, &id, Stage::Cancelled, queued.evidence);
+        }
+    }
+
     pub fn dispatch(
         &mut self,
         id: &str,
         clock: &impl Clock,
-        sender: &mut impl Sender,
+        sender: &mut impl SimulatedSender,
     ) -> Result<(), Error> {
         let at = clock.now();
         self.check_time(at)?;
         let Some(queued) = self.outbox.remove(id) else {
             return Ok(());
         };
-        let (stage, evidence) = if let Some(closed) = self.closed(id, at) {
-            closed
-        } else if !self.grant(&queued.action.scope).is_some_and(|g| g.can_send) {
-            (Stage::SendDenied, queued.evidence)
-        } else if self.context(id).evidence() != queued.evidence {
-            (Stage::EvidenceChanged, self.context(id).evidence())
-        } else {
-            (Stage::Receipt(sender.send(&queued.action)), queued.evidence)
-        };
+        let (stage, evidence) = self
+            .block_delivery(&queued, at)
+            .unwrap_or_else(|| (Stage::Receipt(sender.send(&queued.action)), queued.evidence));
         self.log(at, id, stage, evidence);
         Ok(())
     }

@@ -45,6 +45,21 @@ impl Memory {
             .find(|f| f.scope == *scope && f.key == key)
     }
 
+    /// Reconstruct the applicable assertion using only information recorded by
+    /// `known_at`. An unknown effective date stays available in the catalog.
+    pub fn as_of(&self, scope: &Scope, key: &str, valid_at: i64, known_at: i64) -> Option<&Fact> {
+        self.versions
+            .iter()
+            .rev()
+            .filter(|f| f.scope == *scope && f.key == key && f.recorded_at <= known_at)
+            .take_while(|f| f.valid_from.is_some())
+            .find(|f| f.valid_from.is_some_and(|t| t <= valid_at))
+    }
+
+    pub fn catalog<'a>(&'a self, scope: &'a Scope) -> impl Iterator<Item = &'a Fact> {
+        self.versions.iter().filter(move |f| f.scope == *scope)
+    }
+
     /// The caller authenticates the speaker and supplies the host recording time.
     /// The owner assigns the revision after checking the referenced evidence.
     pub fn record(&mut self, mut fact: Fact, replaces: Option<&str>) -> Result<(), MemoryError> {

@@ -13,3 +13,5 @@ aionema-memory.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+uuid.workspace = true
