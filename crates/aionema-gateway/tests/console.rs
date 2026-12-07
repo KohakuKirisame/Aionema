@@ -25,12 +25,22 @@ impl Drop for Host {
 }
 impl Host {
     fn start(dir: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_aionema"))
+        Self::with_env(dir, &[])
+    }
+    fn with_env(dir: &Path, envs: &[(&str, String)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_aionema"));
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("AIONEMA_") {
+                command.env_remove(name);
+            }
+        }
+        let mut child = command
             .arg("serve")
             .env("AIONEMA_DATA", dir)
             .env("AIONEMA_LISTEN", "127.0.0.1:0")
             .env("AIONEMA_ADMIN_TOKEN", ADMIN)
             .env("AIONEMA_GATEWAY_TOKEN", BRIDGE)
+            .envs(envs.iter().map(|(k, v)| (*k, v)))
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -808,3 +818,5 @@ fn network_users_can_retrieve_the_license_and_find_source_from_chat() {
         env!("CARGO_PKG_VERSION")
     );
 }
+
+mod platforms;

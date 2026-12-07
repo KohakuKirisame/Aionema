@@ -84,6 +84,7 @@ async function api(path, method = "GET", body) {
 }
 async function initialize() {
   const data = await api("/api/state");
+  store.platforms = data.platforms || {};
   store.rooms = data.rooms;
   store.profiles = data.profiles;
   store.lifecycle = data.lifecycle;
@@ -104,6 +105,7 @@ async function initialize() {
       const o = el(
         "option",
         r.scope.conversation +
+          (r.scope.topic ? " / " + r.scope.topic : "") +
           " · " +
           (r.scope.audience === "group" ? "群聊" : "私聊"),
       );
@@ -131,7 +133,7 @@ $("life-control").onclick = async () => {
 };
 function navigate(view) {
   store.view = view;
-  for (const name of ["chat", "library", "models"]) {
+  for (const name of ["chat", "library", "models", "platforms"]) {
     $(name).hidden = name !== view;
   }
   for (const node of $("nav").querySelectorAll("[data-view]")) {
@@ -142,8 +144,10 @@ function navigate(view) {
     chat: "会话",
     library: "学习目录",
     models: "模型服务",
+    platforms: "平台接入",
   }[view];
   if (view === "models") renderModels();
+  if (view === "platforms") renderPlatforms();
 }
 function mediaUrl(m, branch = false) {
   return (
@@ -181,7 +185,9 @@ async function reload() {
     : "";
   store.messages = dialogue.messages;
   store.items = catalog.items;
-  $("room-title").textContent = room.scope.conversation;
+  $("room-title").textContent =
+    room.scope.conversation +
+    (room.scope.topic ? " / " + room.scope.topic : "");
   $("library-room").textContent = room.scope.conversation;
   $("room-platform").textContent =
     room.scope.platform +
@@ -556,6 +562,7 @@ modal("room-form", "room-dialog", async (f) => {
     account: f.account,
     conversation: f.conversation,
     direct: f.audience === "direct",
+    topic: f.topic.trim() || null,
   });
   store.room = r.id;
   await initialize();
@@ -780,3 +787,75 @@ $("repair-commit").onclick = async () => {
     b.disabled = false;
   }
 };
+
+$("room-form").elements.platform.addEventListener("change", (e) => {
+  const form = $("room-form"),
+    platform = e.target.value;
+  form.elements.account.value =
+    store.platforms?.[platform] ||
+    (["console", "bridge"].includes(platform) ? "local" : "");
+  form.elements.topic.disabled = platform !== "telegram";
+  if (platform !== "telegram") form.elements.topic.value = "";
+});
+
+function renderPlatforms() {
+  const options = [
+    {
+      id: "onebot",
+      name: "QQ · OneBot v11",
+      path: "/platforms/onebot",
+      keys: "AIONEMA_ONEBOT_API_BASE · AIONEMA_ONEBOT_SELF_ID · AIONEMA_ONEBOT_SECRET",
+      note: "在 OneBot 端填写带签名的 HTTP POST 回调地址。",
+    },
+    {
+      id: "telegram",
+      name: "Telegram Bot API",
+      path: "/platforms/telegram",
+      keys: "AIONEMA_TELEGRAM_BOT_TOKEN · AIONEMA_TELEGRAM_WEBHOOK_SECRET · AIONEMA_TELEGRAM_USERNAME",
+      note: "在 Telegram 端登记 HTTPS webhook，回调密钥须与宿主一致。",
+    },
+  ];
+  replace(
+    "platform-list",
+    ...options.map((spec) => {
+      const card = el("article", undefined, "platform-card"),
+        account = store.platforms?.[spec.id];
+      const header = el("div", undefined, "rowhead");
+      header.append(
+        el("h2", spec.name),
+        el("span", account ? "配置已载入" : "等待配置", "kind"),
+      );
+      card.append(header);
+      if (account)
+        card.append(
+          el(
+            "p",
+            "平台账号 " +
+              account +
+              " · 已登记 " +
+              store.rooms.filter(
+                (r) =>
+                  r.scope.platform === spec.id && r.scope.account === account,
+              ).length +
+              " 个会话",
+          ),
+        );
+      card.append(el("p", spec.note), el("code", spec.path, "callback-path"));
+      const details = el("details");
+      details.append(
+        el("summary", "部署环境变量"),
+        el("p", spec.keys, "detail-text small"),
+      );
+      card.append(details);
+      card.append(
+        button("登记会话", () => {
+          const f = $("room-form");
+          f.elements.platform.value = spec.id;
+          f.elements.platform.dispatchEvent(new Event("change"));
+          $("room-dialog").showModal();
+        }),
+      );
+      return card;
+    }),
+  );
+}

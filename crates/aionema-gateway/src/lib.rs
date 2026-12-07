@@ -23,6 +23,8 @@ pub enum HostError {
     NotFound,
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("platform service unavailable")]
+    Platform,
     #[error("local database error")]
     Database(#[from] rusqlite::Error),
     #[error("invalid configuration data")]

@@ -190,7 +190,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !(1..=4).contains(&version) {
+        if application != APPLICATION || !(1..=5).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)

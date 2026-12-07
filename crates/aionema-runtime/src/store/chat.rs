@@ -8,6 +8,9 @@ use std::io::Cursor;
 
 pub const MAX_MEDIA: usize = 2 * 1024 * 1024;
 pub struct ChatInput {
+    pub platform_fingerprint: Option<String>,
+    pub reply_to: Option<crate::ReplyRef>,
+    pub platform_media: Option<(String, String)>,
     pub id: String,
     pub scope: Scope,
     pub speaker: String,
@@ -80,6 +83,13 @@ pub(super) fn retire_media(tx: &Transaction<'_>, state: &Snapshot, id: &str) -> 
 }
 
 impl Snapshot {
+    pub fn queued_action(&self, id: &str) -> Option<&crate::Action> {
+        self.subject.outbox.get(id).map(|q| &q.action)
+    }
+    pub fn receipt_event(&self, scope: &Scope, receipt: &str) -> Option<String> {
+        self.trace().iter().rev().find(|row|matches!(&row.stage,crate::Stage::Receipt(crate::Receipt::Delivered(r)) if r==receipt)
+            && self.event(&row.event).is_some_and(|e|e.scope==*scope)).map(|r|r.event.clone())
+    }
     pub fn queued_reply(&self, id: &str) -> bool {
         self.subject.outbox.contains_key(id)
     }
@@ -195,6 +205,22 @@ impl Ledger {
                     }
                 }
             }
+            if let Some(link)=&input.reply_to {
+                if link.platform_message.len()>200 || link.event.as_ref().is_some_and(|id|s.event(id).is_none_or(|e|e.scope!=input.scope)){
+                    return Err(Error::InvalidEvent.into());
+                }
+            }
+            if let (Some((kind,handle)),Some(m))=(&input.platform_media,&media){
+                if handle.is_empty() || handle.len()>1024 || !matches!(kind.as_str(),"photo"|"sticker"){return Err(Error::InvalidEvent.into());}
+                tx.execute("INSERT INTO platform_media VALUES(?1,?2,?3,?4) ON CONFLICT(scope,digest) DO UPDATE SET kind=excluded.kind,handle=excluded.handle",
+                    params![serde_json::to_string(&input.scope)?,m.digest,kind,handle])?;
+            }
+            if let Some(fp)=&input.platform_fingerprint {
+                if fp.len()!=64 || !fp.bytes().all(|b|b.is_ascii_hexdigit()){return Err(Error::InvalidEvent.into());}
+                let existing:Option<String>=tx.query_row("SELECT fingerprint FROM platform_ingress WHERE event=?1",[&input.id],|r|r.get(0)).optional()?;
+                if existing.as_ref().is_some_and(|id|id!=fp){return Err(Error::Conflict.into());}
+                tx.execute("INSERT OR IGNORE INTO platform_ingress VALUES(?1,?2,?3)",params![input.id,serde_json::to_string(&input.scope)?,fp])?;
+            }
             let old = s.event(&input.id);
             let platform_time = input
                 .platform_time
@@ -214,6 +240,7 @@ impl Ledger {
                 platform_time,
                 text: input.text,
                 kind: EventKind::Message {
+                    reply_to:input.reply_to,
                     display: input.display,
                     addressed: input.addressed,
                     deadline,
@@ -223,6 +250,72 @@ impl Ledger {
             let changed = Self::observe_tx(tx, s, e, at)?;
             Ok((changed, changed))
         })
+    }
+
+    pub fn seen_platform_message(
+        &self,
+        scope: &Scope,
+        id: &str,
+        fingerprint: &str,
+    ) -> Result<bool> {
+        if self.snapshot()?.subject.grant(scope).is_none() {
+            return Err(Error::Scope.into());
+        }
+        let stored: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT fingerprint FROM platform_ingress WHERE event=?1 AND scope=?2",
+                params![id, serde_json::to_string(scope)?],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match stored {
+            Some(old) if old != fingerprint => Err(Error::Conflict.into()),
+            other => Ok(other.is_some()),
+        }
+    }
+
+    /// A verified platform recall remains effective while cognition is suspended.
+    pub fn recall_chat(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
+        self.change(clock, "chat_recall", |tx, s, at| {
+            let EventKind::Withdraw { question } = &event.kind else {
+                return Err(Error::InvalidEvent.into());
+            };
+            let target = question.clone();
+            let id = event.id.clone();
+            let scope = event.scope.clone();
+            let changed = s.subject.ingest(event, &Timestamp(at), false)?;
+            if changed {
+                if let Some(a) = &mut s.attention {
+                    a.recalled(&mut s.subject, &scope, &target, at, &id);
+                }
+                s.subject.pending.remove(&target);
+                s.subject.outbox.remove(&target);
+                s.subject.log(
+                    at,
+                    &target,
+                    crate::Stage::Withdrawn,
+                    vec![target.clone(), id],
+                );
+                study::invalidate(tx, &target)?;
+                retire_media(tx, s, &target)?;
+            }
+            Ok((changed, changed))
+        })
+    }
+
+    pub fn platform_media(&self, scope: &Scope, digest: &str) -> Result<Option<(String, String)>> {
+        if self.snapshot()?.subject.grant(scope).is_none() {
+            return Err(Error::Scope.into());
+        }
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT kind,handle FROM platform_media WHERE scope=?1 AND digest=?2",
+                params![serde_json::to_string(scope)?, digest],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     pub fn chat_media(&self, scope: &Scope, digest: &str) -> Result<Option<(String, Vec<u8>)>> {

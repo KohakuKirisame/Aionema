@@ -279,6 +279,31 @@ impl Library {
         }
     }
 
+    pub fn invitation(&self, scope: &Scope, speaker: &str, text: &str, trigger: &str) -> bool {
+        let q = text.to_lowercase();
+        let invitation = q.contains(['?', '？'])
+            || [
+                "谁",
+                "哪里",
+                "什么时候",
+                "请问",
+                "发个",
+                "招呼",
+                "who ",
+                "where ",
+                "does anyone",
+                "could someone",
+                "please send",
+            ]
+            .iter()
+            .any(|w| q.contains(w));
+        invitation
+            && self
+                .recall(scope, speaker, text)
+                .iter()
+                .any(|v| v.kind != Kind::Person && v.evidence.iter().any(|id| id != trigger))
+    }
+
     pub fn recall(&self, scope: &Scope, speaker: &str, text: &str) -> Vec<Learned> {
         let query = text.to_lowercase();
         let matches = |v: &Learned| {

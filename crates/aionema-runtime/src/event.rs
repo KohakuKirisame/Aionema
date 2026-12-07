@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 pub const EVENT_VERSION: u16 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyRef {
+    pub platform_message: String,
+    pub event: Option<String>,
+    pub to_subject: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     pub version: u16,
     /// Stable within the source stream for this subject, including redeliveries.
@@ -29,6 +36,8 @@ pub enum EventKind {
         previous_version: u64,
     },
     Message {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<ReplyRef>,
         display: String,
         addressed: bool,
         deadline: i64,
@@ -88,6 +97,8 @@ pub struct DialogueLine {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referenced: Option<DialogueLine>,
     pub history: Vec<DialogueLine>,
     pub learned: Vec<Learned>,
 }
@@ -115,6 +126,11 @@ impl Context {
             }
         }
         if let Some(chat) = &self.chat {
+            if let Some(line) = &chat.referenced {
+                if !ids.contains(&line.event) {
+                    ids.push(line.event.clone());
+                }
+            }
             for event in chat
                 .history
                 .iter()
@@ -230,6 +246,7 @@ impl Action {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Receipt {
+    Rejected(String),
     Delivered(String),
     Unknown,
 }

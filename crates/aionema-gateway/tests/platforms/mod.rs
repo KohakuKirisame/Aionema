@@ -1,0 +1,498 @@
+//! Both ends of every platform connection are local; no real chat account is involved.
+
+use super::*;
+use axum::{
+    Router,
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode, Uri},
+    response::{IntoResponse, Response as AxumResponse},
+    routing::any,
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use hmac::{Hmac, Mac};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
+};
+
+const BOT_TOKEN: &str = "123456:synthetic-telegram-token";
+const QQ_SECRET: &str = "synthetic-onebot-signing-secret";
+const TG_SECRET: &str = "synthetic-telegram-callback-secret";
+
+#[derive(Clone)]
+struct MockApi {
+    requests: Arc<Mutex<Vec<(String, Value, bool)>>>,
+    mode: Arc<AtomicU8>,
+    shared_image: String,
+}
+async fn handler(
+    State(api): State<MockApi>,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AxumResponse {
+    let path = uri.path().to_owned();
+    let data: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let auth = headers.get("authorization").and_then(|v| v.to_str().ok())
+        == Some("Bearer synthetic-onebot-api-key");
+    let file_id = data
+        .get("file_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let index = {
+        let mut log = api.requests.lock().unwrap();
+        log.push((path.clone(), data, auth));
+        log.len() as i64
+    };
+    if path.ends_with("fixture.webp") {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            2,
+            2,
+            image::Rgba([30, 80, 120, 255]),
+        ))
+        .write_to(&mut buf, image::ImageFormat::WebP)
+        .unwrap();
+        return (
+            [(axum::http::header::CONTENT_TYPE, "image/webp")],
+            buf.into_inner(),
+        )
+            .into_response();
+    }
+    if path.ends_with("fixture.png") {
+        return (
+            [(axum::http::header::CONTENT_TYPE, "image/png")],
+            STANDARD.decode(PNG).unwrap(),
+        )
+            .into_response();
+    }
+    let mode = api.mode.load(Ordering::SeqCst);
+    if path.ends_with("/getFile") {
+        return axum::Json(json!({"ok":true,"result":{"file_path":if file_id=="known-photo"{"photos/fixture.png"}else{"stickers/fixture.webp"}}}))
+            .into_response();
+    }
+    if path.ends_with("/get_image") {
+        return axum::Json(json!({"status":"ok","retcode":0,"data":{"file":api.shared_image}}))
+            .into_response();
+    }
+    if mode == 3 {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            axum::Json(json!({"ok":false,"error_code":429})),
+        )
+            .into_response();
+    }
+    if mode == 1 {
+        return (StatusCode::BAD_GATEWAY, "unconfirmed").into_response();
+    }
+    if mode == 2 {
+        return axum::Json(json!({"status":"failed","retcode":100,"data":null})).into_response();
+    }
+    if path.starts_with("/bot123456:") {
+        axum::Json(json!({"ok":true,"result":{"message_id":1000+index}})).into_response()
+    } else {
+        axum::Json(json!({"status":"ok","retcode":0,"data":{"message_id":1000+index}}))
+            .into_response()
+    }
+}
+struct PlatformServer {
+    api: MockApi,
+    url: String,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+impl PlatformServer {
+    fn start(shared_image: &Path) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let api = MockApi {
+            requests: Default::default(),
+            mode: Default::default(),
+            shared_image: shared_image.to_string_lossy().into(),
+        };
+        let svc = api.clone();
+        let (stop, rx) = tokio::sync::oneshot::channel();
+        let thread = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                    axum::serve(
+                        listener,
+                        Router::new().fallback(any(handler)).with_state(svc),
+                    )
+                    .with_graceful_shutdown(async {
+                        let _ = rx.await;
+                    })
+                    .await
+                    .unwrap();
+                })
+        });
+        Self {
+            api,
+            url,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+    fn count(&self, suffix: &str) -> usize {
+        self.api
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(p, _, _)| p.ends_with(suffix))
+            .count()
+    }
+}
+impl Drop for PlatformServer {
+    fn drop(&mut self) {
+        let _ = self.stop.take().unwrap().send(());
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+fn signed_qq(h: &Host, body: Value) -> Response {
+    let raw = serde_json::to_vec(&body).unwrap();
+    let mut mac = Hmac::<sha1::Sha1>::new_from_slice(QQ_SECRET.as_bytes()).unwrap();
+    mac.update(&raw);
+    h.client
+        .post(format!("{}/platforms/onebot", h.url))
+        .header(
+            "x-signature",
+            format!("sha1={:x}", mac.finalize().into_bytes()),
+        )
+        .body(raw)
+        .send()
+        .unwrap()
+}
+fn qq(id: i64, message: Value) -> Value {
+    json!({"post_type":"message","message_type":"group","self_id":42,"group_id":77,"user_id":9,
+    "sender":{"nickname":"Mira"},"message_id":id,"time":100,"message":message})
+}
+fn tg(h: &Host, message: Value) -> Value {
+    let resp = h
+        .client
+        .post(format!("{}/platforms/telegram", h.url))
+        .header("x-telegram-bot-api-secret-token", TG_SECRET)
+        .json(&json!({"update_id":message["message_id"],"message":message}))
+        .send()
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    resp.json().unwrap()
+}
+fn telegram_message(id: i64) -> Value {
+    json!({"message_id":id,"date":100,"chat":{"type":"supergroup","id":-77},
+    "from":{"id":9,"is_bot":false,"first_name":"Mira"}})
+}
+
+#[test]
+fn signed_onebot_array_and_cq_events_preserve_media_quotes_recall_and_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    let file = shared.join("fixture.png");
+    std::fs::write(&file, STANDARD.decode(PNG).unwrap()).unwrap();
+    let server = PlatformServer::start(&file);
+    let h = Host::with_env(
+        dir.path(),
+        &[
+            ("AIONEMA_ONEBOT_API_BASE", server.url.clone()),
+            ("AIONEMA_ONEBOT_SELF_ID", "42".into()),
+            ("AIONEMA_ONEBOT_SECRET", QQ_SECRET.into()),
+            (
+                "AIONEMA_ONEBOT_ACCESS_TOKEN",
+                "synthetic-onebot-api-key".into(),
+            ),
+            ("AIONEMA_ONEBOT_MEDIA_DIR", shared.to_string_lossy().into()),
+        ],
+    );
+    let room = h
+        .post(
+            "/api/rooms",
+            json!({"platform":"onebot","account":"42","conversation":"77"}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let r = room["id"].as_str().unwrap();
+    let first = qq(
+        1,
+        json!([{"type":"at","data":{"qq":"42"}},{"type":"text","data":{"text":"星门就是集合地点"}}]),
+    );
+    assert_eq!(
+        h.client
+            .post(format!("{}/platforms/onebot", h.url))
+            .header("x-signature", "sha1=00")
+            .json(&first)
+            .send()
+            .unwrap()
+            .status(),
+        401
+    );
+    let response = signed_qq(&h, first.clone()).json::<Value>().unwrap();
+    assert!(
+        response["status"]["delivered"]
+            .as_str()
+            .unwrap()
+            .ends_with("/1001")
+    );
+    signed_qq(&h, first);
+    assert_eq!(server.count("/send_group_msg"), 1);
+    let follow = qq(2, json!("[CQ:reply,id=1001]星门是什么意思？"));
+    let follow_res = signed_qq(&h, follow).json::<Value>().unwrap();
+    assert!(follow_res["status"]["delivered"].is_string());
+    let last = server.api.requests.lock().unwrap().last().unwrap().clone();
+    assert!(last.2);
+    assert_eq!(last.1["group_id"], 77);
+    assert!(last.1["message"].to_string().contains("集合地点"));
+    let db = aionema_runtime::store::Ledger::open(aionema_gateway::life_path(dir.path())).unwrap();
+    let snap = db.snapshot().unwrap();
+    let event = snap.event(follow_res["event"].as_str().unwrap()).unwrap();
+    assert!(
+        matches!(&event.kind,aionema_runtime::EventKind::Message{reply_to:Some(link),..} if link.to_subject && link.platform_message=="1001" && link.event.as_deref()==response["event"].as_str())
+    );
+    let img = qq(
+        3,
+        json!([{"type":"text","data":{"text":"晚安"}},{"type":"image","data":{"file":"cached.image"}}]),
+    );
+    assert_eq!(
+        signed_qq(&h, img.clone()).json::<Value>().unwrap()["media"],
+        "stored"
+    );
+    signed_qq(&h, img.clone());
+    assert_eq!(server.count("/get_image"), 1);
+    let mut unregistered = img;
+    unregistered["group_id"] = json!(88);
+    assert_eq!(
+        signed_qq(&h, unregistered).json::<Value>().unwrap()["accepted"],
+        false
+    );
+    assert_eq!(server.count("/get_image"), 1);
+    assert!(
+        signed_qq(&h, qq(4, json!("[CQ:at,qq=42]发个晚安表情")))
+            .json::<Value>()
+            .unwrap()["status"]["delivered"]
+            .is_string()
+    );
+    assert!(
+        server.api.requests.lock().unwrap().last().unwrap().1["message"]
+            .to_string()
+            .contains("base64://")
+    );
+    let via_url = qq(
+        40,
+        json!([{"type":"text","data":{"text":"午安"}},{"type":"image","data":{"file":"from-url.image","url":format!("{}/cdn/fixture.png",server.url)}}]),
+    );
+    assert_eq!(
+        signed_qq(&h, via_url).json::<Value>().unwrap()["media"],
+        "stored"
+    );
+    let requests = server.api.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|(path, _, auth)| path == "/cdn/fixture.png" && !auth)
+    );
+    drop(requests);
+    signed_qq(
+        &h,
+        json!({"post_type":"notice","notice_type":"group_recall","self_id":42,"group_id":77,"user_id":9,"message_id":40,"time":102}),
+    );
+    let recall = json!({"post_type":"notice","notice_type":"group_recall","self_id":42,"group_id":77,"user_id":9,"operator_id":9,"message_id":3,"time":102});
+    assert_eq!(
+        signed_qq(&h, recall).json::<Value>().unwrap()["recalled"],
+        true
+    );
+    assert!(!h.catalog(r).iter().any(|e| e["kind"] == "sticker"));
+    server.api.mode.store(2, Ordering::SeqCst);
+    assert!(
+        signed_qq(&h, qq(5, json!("[CQ:at,qq=42]你好")))
+            .json::<Value>()
+            .unwrap()["status"]["rejected"]
+            .is_string()
+    );
+    server.api.mode.store(1, Ordering::SeqCst);
+    let unknown = qq(6, json!("[CQ:at,qq=42]你好"));
+    assert_eq!(
+        signed_qq(&h, unknown.clone()).json::<Value>().unwrap()["status"],
+        "uncertain"
+    );
+    let n = server.count("/send_group_msg");
+    signed_qq(&h, unknown);
+    assert_eq!(server.count("/send_group_msg"), n);
+}
+
+#[test]
+fn telegram_secret_utf16_mentions_replies_file_downloads_and_native_stickers() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = PlatformServer::start(&dir.path().join("unused"));
+    let h = Host::with_env(
+        dir.path(),
+        &[
+            ("AIONEMA_TELEGRAM_BOT_TOKEN", BOT_TOKEN.into()),
+            ("AIONEMA_TELEGRAM_WEBHOOK_SECRET", TG_SECRET.into()),
+            ("AIONEMA_TELEGRAM_USERNAME", "asterbot".into()),
+            ("AIONEMA_TELEGRAM_API_BASE", server.url.clone()),
+        ],
+    );
+    let room = h
+        .post(
+            "/api/rooms",
+            json!({"platform":"telegram","account":"123456","conversation":"-77"}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let r = room["id"].as_str().unwrap();
+    assert_eq!(
+        h.client
+            .post(format!("{}/platforms/telegram", h.url))
+            .json(&json!({}))
+            .send()
+            .unwrap()
+            .status(),
+        401
+    );
+    let mut first = telegram_message(1);
+    first["text"] = json!("🌙 @asterbot 你好");
+    first["entities"] = json!([{"type":"mention","offset":3,"length":9}]);
+    let sent = tg(&h, first.clone());
+    assert!(
+        sent["status"]["delivered"]
+            .as_str()
+            .unwrap()
+            .ends_with("/1001")
+    );
+    let last = server.api.requests.lock().unwrap().last().unwrap().clone();
+    assert_eq!(last.0, format!("/bot{BOT_TOKEN}/sendMessage"));
+    assert_eq!(last.1["reply_parameters"]["message_id"], 1);
+    assert_eq!(last.1["chat_id"], -77);
+    tg(&h, first.clone());
+    assert_eq!(server.count("/sendMessage"), 1);
+    let mut sticker = telegram_message(2);
+    sticker["sticker"] =
+        json!({"file_id":"known-sticker","emoji":"晚安","is_animated":false,"is_video":false});
+    let mut foreign = sticker.clone();
+    foreign["chat"]["id"] = json!(-88);
+    assert_eq!(tg(&h, foreign)["accepted"], false);
+    assert_eq!(server.count("/getFile"), 0);
+    assert_eq!(tg(&h, sticker.clone())["media"], "stored");
+    assert_eq!(tg(&h, sticker)["media"], "redelivery");
+    assert_eq!(server.count("/getFile"), 1);
+    assert_eq!(server.count("/stickers/fixture.webp"), 1);
+    assert!(h.catalog(r).iter().any(|e| e["kind"] == "sticker"));
+    let mut reply = telegram_message(3);
+    reply["text"] = json!("发个晚安表情");
+    reply["reply_to_message"] = json!({"message_id":1001,"from":{"id":123456,"is_bot":true}});
+    assert!(tg(&h, reply)["status"]["delivered"].is_string());
+    let last = server.api.requests.lock().unwrap().last().unwrap().clone();
+    assert_eq!(last.0, format!("/bot{BOT_TOKEN}/sendSticker"));
+    assert_eq!(last.1["sticker"], "known-sticker");
+    let mut photo = telegram_message(4);
+    photo["photo"] = json!([{"file_id":"known-photo","file_size":128}]);
+    photo["caption"] = json!("早安");
+    assert_eq!(tg(&h, photo)["media"], "stored");
+    assert_eq!(server.count("/photos/fixture.png"), 1);
+    let mut ask = telegram_message(5);
+    ask["text"] = json!("发个早安表情");
+    ask["reply_to_message"] = json!({"message_id":1001,"from":{"id":123456}});
+    assert!(tg(&h, ask)["status"]["delivered"].is_string());
+    assert_eq!(
+        server.api.requests.lock().unwrap().last().unwrap().1["photo"],
+        "known-photo"
+    );
+    server.api.mode.store(3, Ordering::SeqCst);
+    let mut limited = first.clone();
+    limited["message_id"] = json!(6);
+    assert!(tg(&h, limited.clone())["status"]["rejected"].is_string());
+    let calls = server.count("/sendMessage");
+    tg(&h, limited);
+    assert_eq!(server.count("/sendMessage"), calls);
+    let mut echo = first;
+    echo["from"]["is_bot"] = json!(true);
+    assert_eq!(tg(&h, echo)["accepted"], false);
+}
+
+#[test]
+fn reconnect_direct_messages_forum_topics_and_suspension_stay_isolated() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = PlatformServer::start(&dir.path().join("unused"));
+    let envs = [
+        ("AIONEMA_ONEBOT_API_BASE", server.url.clone()),
+        ("AIONEMA_ONEBOT_SELF_ID", "42".into()),
+        ("AIONEMA_ONEBOT_SECRET", QQ_SECRET.into()),
+        ("AIONEMA_TELEGRAM_BOT_TOKEN", BOT_TOKEN.into()),
+        ("AIONEMA_TELEGRAM_WEBHOOK_SECRET", TG_SECRET.into()),
+        ("AIONEMA_TELEGRAM_API_BASE", server.url.clone()),
+    ];
+    let h = Host::with_env(dir.path(), &envs);
+    let room = h
+        .post(
+            "/api/rooms",
+            json!({"platform":"onebot","account":"42","conversation":"9","direct":true}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let private = room["id"].as_str().unwrap();
+    let mut dm = qq(
+        7,
+        json!([{"type":"text","data":{"text":"我喜欢在海边散步"}}]),
+    );
+    dm["message_type"] = json!("private");
+    let accepted = signed_qq(&h, dm.clone()).json::<Value>().unwrap();
+    assert!(accepted["status"]["delivered"].is_string());
+    assert_eq!(server.count("/send_private_msg"), 1);
+    let topic = h
+        .post(
+            "/api/rooms",
+            json!({"platform":"telegram","account":"123456","conversation":"-77","topic":"55"}),
+        )
+        .json::<Value>()
+        .unwrap();
+    let t = topic["id"].as_str().unwrap();
+    let mut message = telegram_message(11);
+    message["message_thread_id"] = json!(55);
+    message["reply_to_message"] = json!({"message_id":1,"from":{"id":123456}});
+    message["text"] = json!("你好");
+    assert!(tg(&h, message.clone())["status"]["delivered"].is_string());
+    assert_eq!(
+        server.api.requests.lock().unwrap().last().unwrap().1["message_thread_id"],
+        55
+    );
+    let mut other = message.clone();
+    other["message_thread_id"] = json!(56);
+    assert_eq!(tg(&h, other)["reason"], "unregistered_scope");
+    assert!(h.catalog(t).is_empty());
+    assert!(h.catalog(private).iter().any(|e| e["kind"] == "person"));
+    let life = h.info()["life"].clone();
+    drop(h);
+    let h = Host::with_env(dir.path(), &envs);
+    assert_eq!(h.info()["life"], life);
+    assert_eq!(
+        signed_qq(&h, dm.clone()).json::<Value>().unwrap()["media"],
+        "redelivery"
+    );
+    assert_eq!(tg(&h, message)["media"], "redelivery");
+    assert_eq!(server.count("/send_private_msg"), 1);
+    assert_eq!(server.count("/sendMessage"), 1);
+    dm["message"] = json!("changed content");
+    assert_eq!(signed_qq(&h, dm).status(), 409);
+    assert_eq!(
+        h.post("/api/lifecycle", json!({"active":false})).status(),
+        200
+    );
+    let mut sticker = telegram_message(12);
+    sticker["message_thread_id"] = json!(55);
+    sticker["sticker"] = json!({"file_id":"fixture","is_animated":false,"is_video":false});
+    assert_eq!(tg(&h, sticker)["reason"], "inactive");
+    assert_eq!(server.count("/getFile"), 0);
+    let recall = json!({"post_type":"notice","notice_type":"friend_recall","self_id":42,"user_id":9,"message_id":7,"time":110});
+    assert_eq!(
+        signed_qq(&h, recall).json::<Value>().unwrap()["recalled"],
+        true
+    );
+    assert!(h.catalog(private).is_empty());
+}

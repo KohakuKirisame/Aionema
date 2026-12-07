@@ -1,6 +1,7 @@
 //! Loopback-first HTTP console and a separate, authenticated message adapter contract.
 
 use super::*;
+mod platforms;
 mod research;
 use aionema_runtime::store::chat::{ChatInput, MAX_MEDIA};
 use aionema_runtime::store::editor::EditorIdentity;
@@ -25,6 +26,7 @@ pub struct App {
     pub data: PathBuf,
     serial: Arc<tokio::sync::Mutex<()>>,
     bridge: Option<[u8; 32]>,
+    platforms: Arc<platforms::Platforms>,
 }
 impl App {
     pub fn new(data: PathBuf, gateway_token: Option<String>) -> Result<Self, HostError> {
@@ -34,6 +36,7 @@ impl App {
         Ok(Self {
             data,
             serial: Default::default(),
+            platforms: Arc::new(platforms::Platforms::environment()?),
             bridge: gateway_token.map(|s| Sha256::digest(s).into()),
         })
     }
@@ -48,6 +51,7 @@ impl App {
 impl IntoResponse for HostError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
+            Self::Platform => (StatusCode::BAD_GATEWAY, "平台服务暂时不可用。".into()),
             Self::Unauthorized => (
                 StatusCode::UNAUTHORIZED,
                 "请使用管理员访问令牌登录。".into(),
@@ -218,7 +222,7 @@ async fn state(
     blocking(move ||{
         let ledger=app.ledger()?;let s=ledger.snapshot()?;
         Ok(Json(json!({"operator":op,"life":s.birth().life_id,"name":s.birth().profile.name,"lifecycle":s.lifecycle(),
-            "rooms":rooms(&ledger)?,"profiles":app.settings()?.profiles()?})))
+            "rooms":rooms(&ledger)?,"profiles":app.settings()?.profiles()?,"platforms":app.platforms.accounts()})))
     }).await
 }
 #[derive(Deserialize)]
@@ -245,6 +249,7 @@ async fn change_life(
 }
 #[derive(Deserialize)]
 struct NewRoom {
+    topic: Option<String>,
     conversation: String,
     platform: Option<String>,
     account: Option<String>,
@@ -259,16 +264,27 @@ async fn add_room(State(app): State<App>, Json(x): Json<NewRoom>) -> Result<Json
         if x.conversation.trim().is_empty() || x.conversation.len() > 200 {
             return Err(HostError::Bad("invalid conversation"));
         }
+        let account = x.account.unwrap_or_else(|| "local".into());
+        if matches!(platform.as_str(), "onebot" | "telegram") {
+            if account.parse::<u64>().is_err() || x.conversation.trim().parse::<i64>().is_err() {
+                return Err(HostError::Bad("请填写平台的数字账号与会话 ID"));
+            }
+            if x.topic.as_ref().is_some_and(|s| {
+                !s.trim().is_empty() && (platform != "telegram" || s.parse::<u64>().is_err())
+            }) {
+                return Err(HostError::Bad("话题 ID 仅用于 Telegram 的数字话题"));
+            }
+        }
         let scope = Scope {
             platform,
-            account: x.account.unwrap_or_else(|| "local".into()),
+            account,
             audience: if x.direct.unwrap_or(false) {
                 Audience::Direct
             } else {
                 Audience::Group
             },
             conversation: x.conversation.trim().into(),
-            topic: None,
+            topic: x.topic.filter(|t| !t.trim().is_empty()),
         };
         app.ledger()?.grant_chat_scope(
             Grant {
@@ -382,13 +398,12 @@ pub(crate) fn event_id(scope: &Scope, id: &str) -> Result<String, HostError> {
     }
     Ok(format!("chat/{}/{id}", room_id(scope)))
 }
-fn respond(
+fn plan_chat(
     app: &App,
     ledger: &mut Ledger,
     scope: &Scope,
     id: &str,
-    sender: &mut impl Sender,
-) -> Result<Option<DeliveryStatus>, HostError> {
+) -> Result<Option<Action>, HostError> {
     if ledger
         .snapshot()?
         .event(id)
@@ -406,14 +421,32 @@ fn respond(
     } else {
         ledger.decide(id, &WallClock, &mut LocalChat)?;
     }
-    if !ledger.snapshot()?.queued_reply(id) {
-        return Ok(ledger.delivery_status(id)?);
-    }
+    Ok(ledger.snapshot()?.queued_action(id).cloned())
+}
+fn handoff(
+    ledger: &mut Ledger,
+    id: &str,
+    sender: &mut impl Sender,
+) -> Result<Option<DeliveryStatus>, HostError> {
     let lease = ledger.acquire(config::now() + 60_000, &WallClock)?;
     let sent = ledger.dispatch(id, &lease, &WallClock, sender);
     ledger.release(&lease, &WallClock)?;
     Ok(sent?)
 }
+fn respond(
+    app: &App,
+    ledger: &mut Ledger,
+    scope: &Scope,
+    id: &str,
+    sender: &mut impl Sender,
+) -> Result<Option<DeliveryStatus>, HostError> {
+    if plan_chat(app, ledger, scope, id)?.is_some() {
+        handoff(ledger, id, sender)
+    } else {
+        Ok(ledger.delivery_status(id)?)
+    }
+}
+
 async fn send(
     State(app): State<App>,
     Extension(op): Extension<config::Operator>,
@@ -434,6 +467,9 @@ async fn send(
         let id = event_id(&scope, &x.id)?;
         ledger.receive_chat(
             ChatInput {
+                platform_fingerprint: None,
+                reply_to: None,
+                platform_media: None,
                 id: id.clone(),
                 scope: scope.clone(),
                 speaker: format!("operator/{}", op.name),
@@ -549,6 +585,9 @@ async fn ingress(
         let source_request = matches!(x.text.trim(), "/source" | "/源码");
         ledger.receive_chat(
             ChatInput {
+                platform_fingerprint: None,
+                reply_to: None,
+                platform_media: None,
                 id: id.clone(),
                 scope: scope.clone(),
                 speaker: x.speaker,
@@ -675,6 +714,7 @@ pub fn router(app: App) -> Router {
         .route("/api/login", post(login))
         .route("/gateway/messages", post(ingress))
         .route("/gateway/receipts", post(confirm))
+        .merge(platforms::routes())
         .merge(protected)
         .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
         .layer(middleware::map_response(secure))

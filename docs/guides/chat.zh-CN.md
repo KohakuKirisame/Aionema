@@ -55,3 +55,5 @@ cargo run --locked -p aionema-research --bin aionema-ledger -- inspect aster.db
 [了解研究回放如何记录选择](research.zh-CN.md)
 
 [接入自己的模型服务重新推理](providers.zh-CN.md)
+
+[原生 QQ 与 Telegram 接入](platforms.zh-CN.md)

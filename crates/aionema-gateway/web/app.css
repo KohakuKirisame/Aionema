@@ -952,3 +952,40 @@ dialog::backdrop {
     padding: 3px 0;
   }
 }
+
+.platform-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 18px;
+}
+.platform-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px;
+  min-width: 0;
+}
+.platform-card h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.platform-card p {
+  color: var(--muted);
+}
+.platform-card .rowhead {
+  flex-wrap: wrap;
+}
+.platform-card details {
+  margin: 15px 0;
+}
+.platform-card summary {
+  cursor: pointer;
+}
+.callback-path {
+  display: block;
+  color: var(--action);
+  background: var(--pale);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}

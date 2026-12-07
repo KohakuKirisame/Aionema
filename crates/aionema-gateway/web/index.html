@@ -74,6 +74,9 @@
           <button data-view="models">
             <span aria-hidden="true">⌘</span>模型服务
           </button>
+          <button data-view="platforms">
+            <span aria-hidden="true">↗</span>平台接入
+          </button>
         </nav>
         <div class="identity">
           <div>
@@ -199,6 +202,20 @@
           <div id="library-list" class="library-list"></div>
         </section>
         <section
+          id="platforms"
+          class="screen"
+          aria-labelledby="platforms-title"
+          hidden
+        >
+          <div class="section-head">
+            <div>
+              <span class="sub">实例设置</span>
+              <h1 id="platforms-title">平台接入</h1>
+            </div>
+          </div>
+          <div class="platform-list" id="platform-list"></div>
+        </section>
+        <section
           id="models"
           class="screen"
           aria-labelledby="models-title"
@@ -280,6 +297,8 @@
           >入口<select name="platform">
             <option value="console">管理台聊天</option>
             <option value="bridge">群聊适配器</option>
+            <option value="onebot">QQ · OneBot v11</option>
+            <option value="telegram">Telegram Bot API</option>
           </select></label
         >
         <label
@@ -288,6 +307,7 @@
             required
             maxlength="100" /></label
         ><label>平台账号<input name="account" value="local" required /></label>
+        <label>话题 ID（可选）<input name="topic" maxlength="100" /></label>
         <label
           >可见范围<select name="audience">
             <option value="group">群聊</option>

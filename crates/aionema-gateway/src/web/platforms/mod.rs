@@ -1,0 +1,327 @@
+//! Native platform edges. Credentials never cross into the life ledger or model context.
+
+mod onebot;
+mod telegram;
+use super::*;
+use aionema_runtime::ReplyRef;
+use axum::body::Bytes;
+use reqwest::{
+    Url,
+    blocking::{Client, RequestBuilder},
+};
+use std::{io::Read, time::Duration};
+
+pub(super) struct Platforms {
+    onebot: Option<onebot::Onebot>,
+    telegram: Option<telegram::Telegram>,
+}
+impl Platforms {
+    pub(super) fn accounts(&self) -> Value {
+        json!({"onebot":self.onebot.as_ref().map(|d|&d.account),"telegram":self.telegram.as_ref().map(|d|&d.account)})
+    }
+
+    pub(super) fn environment() -> Result<Self, HostError> {
+        Ok(Self {
+            onebot: onebot::Onebot::environment()?,
+            telegram: telegram::Telegram::environment()?,
+        })
+    }
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+fn base(raw: &str) -> Result<Url, HostError> {
+    let url = Url::parse(raw).map_err(|_| HostError::Bad("invalid platform API base"))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(HostError::Bad("invalid platform API base"));
+    }
+    Ok(url)
+}
+fn endpoint(base: &Url, parts: &[&str]) -> Url {
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .expect("HTTP base")
+        .pop_if_empty()
+        .extend(parts.iter().copied());
+    url
+}
+fn number(v: &Value) -> Result<String, HostError> {
+    if let Some(id) = v.as_i64() {
+        return Ok(id.to_string());
+    }
+    v.as_str()
+        .and_then(|s| s.parse::<i64>().ok())
+        .map(|i| i.to_string())
+        .ok_or(HostError::Bad("invalid platform identifier"))
+}
+fn client() -> Result<Client, HostError> {
+    Client::builder()
+        .user_agent(concat!("Aionema/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(|_| HostError::Platform)
+}
+fn bytes(response: reqwest::blocking::Response, limit: usize) -> Result<Vec<u8>, HostError> {
+    let mut out = Vec::new();
+    response
+        .take(limit as u64 + 1)
+        .read_to_end(&mut out)
+        .map_err(|_| HostError::Platform)?;
+    if out.len() > limit {
+        return Err(HostError::Bad("platform payload exceeds its limit"));
+    }
+    Ok(out)
+}
+fn api(req: RequestBuilder) -> Result<Value, HostError> {
+    let r = req.send().map_err(|_| HostError::Platform)?;
+    if !r.status().is_success() {
+        return Err(HostError::Platform);
+    }
+    serde_json::from_slice(&bytes(r, 256 * 1024)?).map_err(|_| HostError::Platform)
+}
+fn stamp(scope: &Scope, id: &str) -> String {
+    format!("{}/{}/{}", scope.platform, room_id(scope), id)
+}
+
+struct Incoming {
+    scope: Scope,
+    id: String,
+    speaker: String,
+    display: String,
+    text: String,
+    at: Option<i64>,
+    addressed: bool,
+    reply: Option<(String, bool)>,
+    image: Option<InboundImage>,
+}
+enum InboundImage {
+    Onebot { file: String, url: Option<String> },
+    Telegram { kind: String, file_id: String },
+}
+struct ImageData {
+    content: Vec<u8>,
+    handle: Option<(String, String)>,
+}
+struct OutboundImage {
+    mime: String,
+    content: Vec<u8>,
+    handle: Option<(String, String)>,
+}
+trait Driver {
+    fn image(&self, http: &Client, source: &InboundImage) -> Result<Option<ImageData>, HostError>;
+    fn deliver(
+        &self,
+        http: &Client,
+        a: &Action,
+        original: &str,
+        image: Option<&OutboundImage>,
+    ) -> Receipt;
+}
+struct Deliver<'a, D> {
+    driver: &'a D,
+    http: &'a Client,
+    original: &'a str,
+    image: Option<OutboundImage>,
+}
+impl<D: Driver> Sender for Deliver<'_, D> {
+    fn send(&mut self, a: &Action) -> Receipt {
+        self.driver
+            .deliver(self.http, a, self.original, self.image.as_ref())
+    }
+}
+fn process(app: &App, driver: &impl Driver, mut msg: Incoming) -> Result<Json<Value>, HostError> {
+    let mut ledger = app.ledger()?;
+    let state = ledger.snapshot()?;
+    if !state.grants().iter().any(|g| g.scope == msg.scope) {
+        return Ok(Json(
+            json!({"accepted":false,"reason":"unregistered_scope"}),
+        ));
+    }
+    if state.lifecycle() != Lifecycle::Active {
+        return Ok(Json(json!({"accepted":false,"reason":"inactive"})));
+    }
+    let id = event_id(&msg.scope, &msg.id)?;
+    let http = client()?;
+    let attachment_identity = msg.image.as_ref().map(|m| match m {
+        InboundImage::Onebot { file, url } => (
+            "onebot",
+            if file.is_empty() {
+                url.as_deref().unwrap_or("")
+            } else {
+                file.as_str()
+            },
+        ),
+        InboundImage::Telegram { kind, file_id } => (kind.as_str(), file_id.as_str()),
+    });
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(
+            &msg.scope,
+            &msg.id,
+            &msg.speaker,
+            &msg.text,
+            msg.at,
+            msg.addressed,
+            &msg.reply,
+            attachment_identity
+        ))?)
+    );
+    let already_seen = ledger.seen_platform_message(&msg.scope, &id, &fingerprint)?;
+    let media_status;
+    if already_seen {
+        media_status = "redelivery";
+    } else {
+        let (reply_to, reply_addressed) = if let Some((remote, upstream_subject)) = msg.reply {
+            let snap = ledger.snapshot()?;
+            let own = snap.receipt_event(&msg.scope, &stamp(&msg.scope, &remote));
+            let to_subject = own.is_some() || upstream_subject;
+            let incoming = event_id(&msg.scope, &remote)?;
+            let event = own.or_else(|| {
+                snap.event(&incoming)
+                    .filter(|e| e.scope == msg.scope)
+                    .map(|e| e.id.clone())
+            });
+            (
+                Some(ReplyRef {
+                    platform_message: remote,
+                    event,
+                    to_subject,
+                }),
+                to_subject,
+            )
+        } else {
+            (None, false)
+        };
+        let image = msg
+            .image
+            .as_ref()
+            .map(|m| driver.image(&http, m))
+            .transpose()?
+            .flatten();
+        media_status = match (&msg.image, &image) {
+            (None, _) => "none",
+            (_, Some(_)) => "stored",
+            _ => "unavailable",
+        };
+        if msg.text.trim().is_empty() && image.is_none() {
+            if msg.image.is_none() {
+                return Ok(Json(
+                    json!({"accepted":false,"reason":"unsupported_content"}),
+                ));
+            }
+            msg.text = "[unavailable image]".into();
+        }
+        let source_request = matches!(msg.text.trim(), "/source" | "/源码");
+        let (attachment, platform_media) = image
+            .map(|m| (Some(m.content), m.handle))
+            .unwrap_or_default();
+        ledger.receive_chat(
+            ChatInput {
+                id: id.clone(),
+                scope: msg.scope.clone(),
+                speaker: msg.speaker,
+                display: msg.display,
+                text: msg.text,
+                addressed: msg.addressed
+                    || reply_addressed
+                    || source_request
+                    || msg.scope.audience == Audience::Direct,
+                platform_time: msg.at,
+                attachment,
+                platform_media,
+                reply_to,
+                platform_fingerprint: Some(fingerprint.clone()),
+            },
+            &WallClock,
+        )?;
+    }
+    let status = if let Some(action) = plan_chat(app, &mut ledger, &msg.scope, &id)? {
+        let data = if let Some(media) = action.media {
+            let (mime, content) = ledger
+                .chat_media(&msg.scope, &media.digest)?
+                .ok_or(HostError::NotFound)?;
+            Some(OutboundImage {
+                mime,
+                content,
+                handle: ledger.platform_media(&msg.scope, &media.digest)?,
+            })
+        } else {
+            None
+        };
+        handoff(
+            &mut ledger,
+            &id,
+            &mut Deliver {
+                driver,
+                http: &http,
+                original: &msg.id,
+                image: data,
+            },
+        )?
+    } else {
+        ledger.delivery_status(&id)?
+    };
+    Ok(Json(
+        json!({"accepted":true,"event":id,"media":media_status,"status":status}),
+    ))
+}
+
+async fn qq(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, HostError> {
+    let d = app.platforms.onebot.as_ref().ok_or(HostError::Forbidden)?;
+    d.authenticate(&headers, &body)?;
+    let event: Value =
+        serde_json::from_slice(&body).map_err(|_| HostError::Bad("invalid OneBot event"))?;
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        app.platforms
+            .onebot
+            .as_ref()
+            .expect("configured driver")
+            .handle(&app, event)
+    })
+    .await
+}
+async fn tg(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, HostError> {
+    let d = app
+        .platforms
+        .telegram
+        .as_ref()
+        .ok_or(HostError::Forbidden)?;
+    d.authenticate(&headers)?;
+    let update: Value =
+        serde_json::from_slice(&body).map_err(|_| HostError::Bad("invalid Telegram update"))?;
+    let Some(event) = d.incoming(&update)? else {
+        return Ok(Json(json!({"accepted":false,"reason":"ignored_update"})));
+    };
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        process(
+            &app,
+            app.platforms.telegram.as_ref().expect("configured driver"),
+            event,
+        )
+    })
+    .await
+}
+pub(super) fn routes() -> Router<App> {
+    Router::new()
+        .route("/platforms/onebot", post(qq))
+        .route("/platforms/telegram", post(tg))
+}

@@ -19,3 +19,5 @@ When `action` is present, deliver its text and optional attachment to that conve
 ```
 
 Repeated ingress does not issue the same outbound action twice. Reconcile a lost acknowledgment using the platform's receipt. Member messages can contribute scoped observations. The adapter credential has no access to the learning catalog, model configuration or research controls. Use TLS when connecting across hosts.
+
+[Native QQ and Telegram adapters](platforms.en.md)

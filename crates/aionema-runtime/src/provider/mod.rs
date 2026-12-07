@@ -304,7 +304,8 @@ impl ApiModel {
             || context.dispositions.iter().any(|t| t.scope != *scope)
             || context.related.iter().any(|e| e.scope != *scope)
             || context.chat.as_ref().is_some_and(|c| {
-                c.history.iter().any(|e| e.scope != *scope)
+                c.referenced.as_ref().is_some_and(|e| e.scope != *scope)
+                    || c.history.iter().any(|e| e.scope != *scope)
                     || c.learned.iter().any(|e| e.scope != *scope)
             })
         {

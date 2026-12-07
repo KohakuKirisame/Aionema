@@ -231,10 +231,9 @@ impl Attention {
                 ..
             } => {
                 let found = self.policy == Policy::Relevant
-                    && !subject
+                    && subject
                         .library
-                        .recall(&e.scope, &e.speaker, &e.text)
-                        .is_empty();
+                        .invitation(&e.scope, &e.speaker, &e.text, &e.id);
                 (*addressed, found, *deadline, None)
             }
             EventKind::Chat => (false, false, at.saturating_add(self.limits.window_ms), None),
@@ -352,6 +351,21 @@ impl Attention {
             subject.log(at, &e.id, Stage::Nominated, nomination_evidence);
         }
         Ok(true)
+    }
+
+    pub(super) fn recalled(
+        &mut self,
+        subject: &mut Subject,
+        scope: &Scope,
+        target: &str,
+        at: i64,
+        trigger: &str,
+    ) {
+        if let Some(i) = self.topics.iter().position(|t| {
+            t.scope == *scope && (t.root == target || t.members.iter().any(|id| id == target))
+        }) {
+            self.remove(subject, i, at, Stage::Withdrawn, Some(trigger));
+        }
     }
 
     pub(super) fn claimed_for_delivery(&mut self, id: &str) {

@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.1 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.2 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.1) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.2) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -34,6 +34,8 @@ Chat with Aster, teach it a group expression, or share a sticker. Open an entry 
 **研究模式 · Research mode.** 同一条黑话可以在实验分支里有另一种释义。管理员能修改表达、黑话、表情包、人物画像和记忆，查看模型接下来会读到什么。要修订日常主线，管理台会同时显示原版本与拟提交的内容。
 
 Change a phrase, a sticker or a memory on a checkpoint branch and inspect the next model input. A separate mainline repair shows the original and revised versions side by side before confirmation.
+
+**QQ 与 Telegram · Platform adapters.** QQ 的 OneBot v11 和 Telegram Bot API 接入都已通过本地协议验收。它们保留引用、媒体与平台回执，让群成员继续使用自己的聊天客户端。Both adapters have been exercised with local platform simulators. [中文接入说明](docs/guides/platforms.zh-CN.md) · [Platform guide](docs/guides/platforms.en.md)
 
 ## 星空下的约定 · A promise under the stars
 
@@ -83,7 +85,7 @@ Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to t
 
 **研究预览 · Research preview.** 默认回放使用合成事件、固定模型选择和模拟发送器。The default replay runs locally with synthetic events, fixed model choices and a simulated sender.
 
-平台专用适配器和可选的主体导入将单独验收。Platform-specific adapters and optional MaiBot agent import have separate release gates.
+真实群聊试点与可选的主体导入分别验收。Live group pilots and optional MaiBot agent import have separate release gates.
 
 [文档 · Docs](docs/README.md) · [源码 · Source](crates) · [反馈 · Issues](https://github.com/KohakuKirisame/Aionema/issues)
 

@@ -214,13 +214,14 @@ impl Subject {
                 addressed,
                 media,
                 deadline,
+                ..
             } => {
+                let relevant = self.gate == Gate::Relevant
+                    && self
+                        .library
+                        .invitation(&event.scope, &event.speaker, &event.text, &id);
                 self.learn_observation(&event, display, media.as_ref(), at);
                 if nominate {
-                    let relevant = !self
-                        .library
-                        .recall(&event.scope, &event.speaker, &event.text)
-                        .is_empty();
                     let stage = if at >= *deadline {
                         Stage::Expired
                     } else if *addressed || self.gate == Gate::Relevant && relevant {
@@ -303,10 +304,27 @@ impl Subject {
             .unwrap_or_default();
         let chat = matches!(question.kind, EventKind::Message { .. }).then(|| {
             let mut history = self.dialogue_history(&question.scope, Some(id));
+            let referenced = match &question.kind {
+                EventKind::Message {
+                    reply_to: Some(link),
+                    ..
+                } => {
+                    link.event
+                        .as_ref()
+                        .and_then(|id| {
+                            history.iter().rev().find(|line| {
+                                line.event == *id && line.from_subject == link.to_subject
+                            })
+                        })
+                        .cloned()
+                }
+                _ => None,
+            };
             if history.len() > 12 {
                 history.drain(..history.len() - 12);
             }
             ChatView {
+                referenced,
                 history,
                 learned: self
                     .library

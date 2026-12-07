@@ -10,13 +10,15 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.1** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.1) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.2** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.2) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
 Teach Aster a group expression or share a sticker, then ask about it later. The operator console brings the conversation and its scoped learning catalog together. Administrators can open an entry, inspect its sources, and follow its revisions. Group members interact through their chat adapter.
 
 ![Aionema operator console](assets/screens/console.png)
+
+**QQ and Telegram.** Native OneBot v11 and Telegram Bot API adapters carry mentions, replies, pictures and delivery receipts into the same scoped conversation. Both contracts have been exercised on loopback. [Connect a platform](docs/guides/platforms.en.md)
 
 ## Try a different history
 
@@ -53,7 +55,7 @@ Two people ask about the same chart. Aster gets one opportunity to consider both
 
 **Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Follow each new choice back to the model that made it and the usage its service reported. [Choose a model provider](docs/guides/providers.en.md)
 
-The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Platform-specific adapters and optional MaiBot agent import have separate release gates.
+The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Live group pilots and optional MaiBot agent import have separate release gates.
 
 [Documentation](docs/README.md) · [Source](crates) · [Give feedback](https://github.com/KohakuKirisame/Aionema/issues)
 

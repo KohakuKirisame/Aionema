@@ -55,3 +55,5 @@ Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use an
 [See how the research replay measures choices](research.en.md)
 
 [Run fresh inference with your model provider](providers.en.md)
+
+[Native QQ and Telegram adapters](platforms.en.md)

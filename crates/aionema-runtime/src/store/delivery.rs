@@ -22,6 +22,7 @@ impl Lease {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryStatus {
+    Rejected(String),
     Uncertain,
     Delivered(String),
     Suppressed,
@@ -180,6 +181,7 @@ impl Ledger {
                     .log(at, id, Stage::Receipt(receipt.clone()), queued.evidence);
                 match receipt {
                     Receipt::Delivered(reference) => DeliveryStatus::Delivered(reference),
+                    Receipt::Rejected(reason) => DeliveryStatus::Rejected(reason),
                     Receipt::Unknown => DeliveryStatus::Uncertain,
                 }
             };
