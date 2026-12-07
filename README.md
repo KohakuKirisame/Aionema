@@ -19,6 +19,14 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
+## 会话与学习目录 · Chat and learning
+
+在管理台里和 Aster 聊几句，教它一句群里的黑话，发一个常用表情。打开条目，就能看到它从哪句话学来。部署者与授权管理员查看资料，群成员通过聊天适配器互动。
+
+Chat with Aster, teach it a group expression, or share a sticker. Open an entry to see the message behind it. The console is for the deployer and authorized administrators. Members interact through their chat adapter.
+
+![恒宇聊天管理台 · Aionema operator console](assets/screens/console.png)
+
 ## 星空下的约定 · A promise under the stars
 
 > “Who has the chart?”<br>
@@ -67,6 +75,6 @@ Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to t
 
 **研究预览 · Research preview.** 默认回放使用合成事件、固定模型选择和模拟发送器。The default replay runs locally with synthetic events, fixed model choices and a simulated sender.
 
-在线聊天和可选的主体导入属于后续集成。Online chat and optional MaiBot agent import are planned integrations.
+平台专用适配器和可选的主体导入将单独验收。Platform-specific adapters and optional MaiBot agent import have separate release gates.
 
 [文档 · Docs](docs/README.md) · [源码 · Source](crates) · [反馈 · Issues](https://github.com/KohakuKirisame/Aionema/issues)

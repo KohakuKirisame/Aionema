@@ -1,10 +1,29 @@
-# Meet Aster in the star-chart replay
+# Chat with Aster
 
 [简体中文](chat.zh-CN.md) · [Docs](../README.md)
 
-Aster is the companion in this local demo. Watch a synthetic group conversation, see why it goes quiet, and save its memories for another session. The included model choices and simulated sender work without a chat account or an API key.
+## Open the operator console
 
-## Run the conversation
+From a repository checkout, use Rust 1.85 or newer and a C compiler.
+
+```sh
+cargo run --locked -p aionema-gateway --bin aionema -- serve
+```
+
+Open [the local console](http://127.0.0.1:8787). On first launch the terminal prints a deployer token once. Paste it into the sign-in form. The **会话** view lets you send text and pictures to Aster. The built-in local rule mode can learn explicit definitions, repeated phrases, personal self-reports, promises and sticker usage. For free-form model responses, open **模型服务**, add a profile, save it and select **使用此服务**. Selection authorizes the profile for the current conversation. New rooms start in local mode, and replacing a profile clears its existing room bindings. Its credential stays in local service configuration outside the life archive.
+
+Try saying `moonstep means a night walk`, then ask `What does moonstep mean?`. In **学习目录**, filter by slang, open the entry and inspect its source message and version. Share a small PNG, JPEG, GIF or WebP with a caption, then ask for that sticker. Images are limited to 2 MiB and 4096 pixels per side. Different conversations have separate catalogs. People are tied to the platform speaker ID in that scope, including people who share a display name.
+
+Only the deployer and explicitly authorized administrators can view the console. To grant or revoke another administrator on the deployment machine, use the same data directory.
+
+```sh
+cargo run --locked -p aionema-gateway --bin aionema -- admin add reviewer
+cargo run --locked -p aionema-gateway --bin aionema -- admin revoke reviewer
+```
+
+The first command prints a new administrator token. Revocation also invalidates that administrator's browser sessions. By default the local data directory is `aionema-data`. Set `AIONEMA_DATA` to choose another directory, or `AIONEMA_LISTEN` to change the loopback listening address. On first startup, a deployer can set their own `AIONEMA_ADMIN_TOKEN` of at least 24 characters. Restarting with the same data reopens the existing life. For group members, connect a trusted messaging adapter to the separate chat ingress. [Adapter contract](adapter.en.md)
+
+## Replay the synthetic conversation
 
 You need Git, Rust 1.85 or newer with Cargo, and a C compiler to build the bundled SQLite library. The first build downloads the locked dependencies.
 

@@ -2,6 +2,7 @@
 
 use aionema_life::character::TraitView;
 use aionema_life::{LifeId, Scope};
+use aionema_memory::learning::{Hint, Learned, MediaRef};
 use aionema_memory::{Fact, SourceKind};
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,12 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EventKind {
+    Message {
+        display: String,
+        addressed: bool,
+        deadline: i64,
+        media: Option<MediaRef>,
+    },
     Chat,
     FollowUp {
         question: String,
@@ -63,7 +70,27 @@ pub enum Gate {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogueLine {
+    pub event: String,
+    pub scope: Scope,
+    pub speaker: String,
+    pub display: String,
+    pub at: i64,
+    pub from_subject: bool,
+    pub text: String,
+    pub media: Option<MediaRef>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatView {
+    pub history: Vec<DialogueLine>,
+    pub learned: Vec<Learned>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Context {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatView>,
     pub question: Event,
     pub fact: Option<Fact>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -82,6 +109,18 @@ impl Context {
                 ids.push(id.clone());
             }
         }
+        if let Some(chat) = &self.chat {
+            for event in chat
+                .history
+                .iter()
+                .map(|t| &t.event)
+                .chain(chat.learned.iter().flat_map(|v| &v.evidence))
+            {
+                if !ids.contains(event) {
+                    ids.push(event.clone());
+                }
+            }
+        }
         ids
     }
 }
@@ -89,11 +128,27 @@ impl Context {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Choice {
+    Sticker { digest: String, text: String },
     Reply(String),
     Decline,
     Silence,
     Wait,
     Rest,
+}
+
+impl Choice {
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::Reply(text) | Self::Sticker { text, .. } => Some(text),
+            _ => None,
+        }
+    }
+}
+
+pub struct DecisionPlan {
+    pub choice: Choice,
+    pub model: Option<ModelCall>,
+    pub learning: Vec<Hint>,
 }
 
 /// Usage reported by the selected service. Missing counters stay unknown.
@@ -135,6 +190,14 @@ pub trait Model {
 
     fn decide(&mut self, input: &Context) -> Result<Choice, String>;
 
+    fn plan(&mut self, input: &Context) -> Result<DecisionPlan, String> {
+        let (choice, model) = self.decide_with_metadata(input)?;
+        Ok(DecisionPlan {
+            choice,
+            model,
+            learning: vec![],
+        })
+    }
     fn decide_with_metadata(
         &mut self,
         input: &Context,
@@ -145,6 +208,8 @@ pub trait Model {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Action {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaRef>,
     pub life_id: LifeId,
     pub question: String,
     pub scope: Scope,

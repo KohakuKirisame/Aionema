@@ -11,3 +11,4 @@ publish.workspace = true
 aionema-life.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+uuid.workspace = true

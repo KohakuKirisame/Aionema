@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod attention;
+pub mod chat;
 mod delivery;
 pub mod study;
 
@@ -188,7 +189,7 @@ impl Ledger {
         let application: i32 =
             connection.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if application != APPLICATION || !matches!(version, 1 | 2) {
+        if application != APPLICATION || !(1..=3).contains(&version) {
             return Err(StoreError::Format);
         }
         Self::configure(connection)
@@ -386,23 +387,41 @@ impl Ledger {
 
     pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
         self.change(clock, "observe", |tx, state, at| {
-            state.active()?;
-            let superseded = match &event.kind {
-                super::EventKind::Statement { replaces, .. } => replaces.clone(),
-                _ => None,
-            };
-            let changed = if let Some(attention) = &mut state.attention {
-                attention.observe(&mut state.subject, event, at)?
-            } else {
-                state.subject.observe(event, &Timestamp(at))?
-            };
-            if changed {
-                if let Some(old) = superseded {
-                    study::invalidate(tx, &old)?;
-                }
-            }
+            let changed = Self::observe_tx(tx, state, event, at)?;
             Ok((changed, changed))
         })
+    }
+
+    fn observe_tx(
+        tx: &Transaction<'_>,
+        state: &mut Snapshot,
+        event: Event,
+        at: i64,
+    ) -> Result<bool> {
+        state.active()?;
+        if let super::EventKind::Message {
+            media: Some(media), ..
+        } = &event.kind
+        {
+            chat::verify_media(tx, &event.scope, media)?;
+        }
+        let superseded = match &event.kind {
+            super::EventKind::Statement { replaces, .. } => replaces.clone(),
+            super::EventKind::Withdraw { question } => Some(question.clone()),
+            _ => None,
+        };
+        let changed = if let Some(a) = &mut state.attention {
+            a.observe(&mut state.subject, event, at)?
+        } else {
+            state.subject.observe(event, &Timestamp(at))?
+        };
+        if changed {
+            if let Some(old) = superseded {
+                study::invalidate(tx, &old)?;
+                chat::retire_media(tx, state, &old)?;
+            }
+        }
+        Ok(changed)
     }
 
     pub fn appraise(&mut self, proposal: Appraisal, clock: &impl Clock) -> Result<()> {

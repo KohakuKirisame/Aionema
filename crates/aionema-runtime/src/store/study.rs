@@ -6,7 +6,7 @@ use aionema_life::Scope;
 use aionema_life::character::TraitKey;
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
-    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 2 {
+    if connection.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 3 {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -28,7 +28,11 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
             );
             PRAGMA user_version=2;
         ")?;
-    } else if version != 2 {
+    }
+    if version <= 2 {
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS chat_media(scope TEXT NOT NULL,digest TEXT NOT NULL,mime TEXT NOT NULL,data BLOB NOT NULL,
+            PRIMARY KEY(scope,digest)); PRAGMA user_version=3;")?;
+    } else if version != 3 {
         return Err(StoreError::Format);
     }
     tx.commit()?;
@@ -399,6 +403,7 @@ impl Ledger {
                 .filter(|_| state.subject.grant(&spec.scope).is_some_and(|g| g.can_send))
                 .map(|text| {
                     sender.send(&Action {
+                        media: None,
                         life_id: state.birth().life_id,
                         question: format!("study/{}/{sample}", branch.id()),
                         scope: spec.scope.clone(),
@@ -441,7 +446,7 @@ mod tests {
         let mut ledger = Ledger::create(&path, profile, &Timestamp(0), Gate::Relevant).unwrap();
         let checkpoint = ledger.checkpoint().unwrap();
         // Recreate the schema and JSON shape written by the released P0b store.
-        ledger.connection.execute_batch("DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
+        ledger.connection.execute_batch("DROP TABLE chat_media; DROP TABLE research_trials; DROP TABLE research_branches; DROP TABLE research_sessions;
           UPDATE life SET snapshot=json_remove(snapshot,'$.subject.character');
           UPDATE checkpoints SET snapshot=json_remove(snapshot,'$.subject.character'); PRAGMA user_version=1;").unwrap();
         drop(ledger);
@@ -455,6 +460,6 @@ mod tests {
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 2);
+        assert_eq!(v, 3);
     }
 }

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#172739" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <title>恒宇 Aionema · 聊天管理台</title>
+    <meta
+      name="description"
+      content="部署者与授权管理员的会话、学习资料和模型工作区。"
+    />
+    <link rel="icon" href="/brand.svg" />
+    <link rel="stylesheet" href="/app.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" id="skip" href="#token">跳到登录表单</a>
+    <div id="login-view" class="login-view">
+      <div class="login-brand">
+        <img class="brand-mark" src="/brand.svg" alt="" /> Aionema
+        <span>恒宇</span>
+      </div>
+      <main class="login-main">
+        <section class="hero login-hero" data-enter>
+          <div class="wrap login-layout">
+            <div class="sky-panel">
+              <img src="/brand.svg" alt="恒宇的四芒星与交叉双轨道" />
+              <div class="sky-word">Aionema</div>
+            </div>
+            <form id="login-form" class="login-form">
+              <h1>登录恒宇聊天管理台</h1>
+              <p>
+                部署者和授权管理员可在这里管理会话，查看表达、黑话、表情包和人物画像。
+              </p>
+              <label for="token">管理员访问令牌</label
+              ><input
+                id="token"
+                type="password"
+                placeholder="粘贴访问令牌"
+                autocomplete="current-password"
+                required
+              />
+              <button class="primary" type="submit">
+                进入管理台 <span aria-hidden="true">→</span>
+              </button>
+              <p class="feedback" id="login-error" role="status"></p>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="workspace" class="workspace" hidden>
+      <aside class="rail">
+        <div class="brand">
+          <img class="brand-mark" src="/brand.svg" alt="" /><strong
+            >Aionema</strong
+          ><span>恒宇</span>
+        </div>
+        <nav aria-label="管理台导航" id="nav">
+          <button data-view="chat" aria-current="page">
+            <span aria-hidden="true">◌</span>会话
+          </button>
+          <button data-view="library">
+            <span aria-hidden="true">▤</span>学习目录
+          </button>
+          <button data-view="models">
+            <span aria-hidden="true">⌘</span>模型服务
+          </button>
+        </nav>
+        <div class="identity">
+          <div>
+            <span class="online-dot"></span
+            ><strong id="life-name">Aster</strong>
+          </div>
+          <small id="life-id"></small
+          ><button class="quiet" id="life-control" type="button">
+            暂停主体
+          </button>
+        </div>
+        <div class="account">
+          <span id="operator"></span
+          ><button id="logout" class="quiet">退出</button>
+        </div>
+      </aside>
+      <main id="main" class="desk" tabindex="-1">
+        <header class="toolbar">
+          <div class="crumb">管理台 <span>/</span> <b id="crumb">会话</b></div>
+          <div class="toolbar-actions">
+            <label class="sr" for="room">当前会话</label
+            ><select id="room"></select
+            ><button id="add-room">新建会话</button>
+          </div>
+        </header>
+        <p id="status" class="feedback global" role="status" hidden></p>
+        <section id="chat" class="screen" aria-labelledby="room-title">
+          <div class="section-head">
+            <div>
+              <span class="sub" id="room-platform"></span>
+              <h1 id="room-title">会话</h1>
+            </div>
+            <button id="model-shortcut" class="pill"></button>
+          </div>
+          <div class="chat-grid">
+            <div class="conversation">
+              <div
+                class="timeline"
+                id="timeline"
+                aria-label="聊天记录"
+                aria-live="polite"
+              ></div>
+              <form id="composer" class="composer">
+                <label class="sr" for="message">聊天消息</label
+                ><textarea
+                  id="message"
+                  rows="2"
+                  placeholder="给 Aster 发消息…"
+                  maxlength="16000"
+                ></textarea>
+                <div class="compose-tools">
+                  <label class="file-button" for="attachment">＋ 图片</label
+                  ><input
+                    type="file"
+                    id="attachment"
+                    class="sr"
+                    accept="image/png,image/jpeg,image/gif,image/webp"
+                  /><button
+                    type="button"
+                    class="file-name quiet"
+                    id="file-name"
+                    hidden
+                  ></button>
+                  <button id="send" class="primary" type="submit">
+                    发送 <span aria-hidden="true">↗</span>
+                  </button>
+                </div>
+              </form>
+              <p id="readonly-room" class="hint" hidden>
+                平台会话由聊天适配器接收和投递。
+              </p>
+            </div>
+            <aside class="context">
+              <div class="context-head">
+                <h2>会话资料</h2>
+                <button class="quiet" id="open-library">查看全部</button>
+              </div>
+              <div id="counts"></div>
+              <div id="recent-items"></div>
+            </aside>
+          </div>
+        </section>
+        <section
+          id="library"
+          class="screen"
+          aria-labelledby="library-title"
+          hidden
+        >
+          <div class="section-head">
+            <div>
+              <span class="sub" id="library-room"></span>
+              <h1 id="library-title">学习目录</h1>
+            </div>
+          </div>
+          <div class="filters">
+            <label for="kind" class="sr">资料类型</label
+            ><select id="kind">
+              <option value="">全部类型</option>
+              <option value="expression">表达</option>
+              <option value="jargon">黑话</option>
+              <option value="sticker">表情包</option>
+              <option value="person">人物画像</option>
+              <option value="memory">记忆</option>
+            </select>
+            <label for="search" class="sr">搜索学习资料</label
+            ><input
+              id="search"
+              type="search"
+              placeholder="搜索名称、内容或说话者"
+            />
+          </div>
+          <div id="library-list" class="library-list"></div>
+        </section>
+        <section
+          id="models"
+          class="screen"
+          aria-labelledby="models-title"
+          hidden
+        >
+          <div class="section-head">
+            <div>
+              <span class="sub">实例设置</span>
+              <h1 id="models-title">模型服务</h1>
+            </div>
+            <button id="add-model" class="primary">添加服务</button>
+          </div>
+          <div id="profile-list" class="profile-list"></div>
+        </section>
+      </main>
+    </div>
+    <dialog id="detail-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭详情">×</button>
+      </form>
+      <div id="detail-body"></div>
+    </dialog>
+    <dialog id="room-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="取消新建">×</button>
+      </form>
+      <h2>新建会话</h2>
+      <form id="room-form" class="fields">
+        <label
+          >入口<select name="platform">
+            <option value="console">管理台聊天</option>
+            <option value="bridge">群聊适配器</option>
+          </select></label
+        >
+        <label
+          >会话名称或平台会话 ID<input
+            name="conversation"
+            required
+            maxlength="100" /></label
+        ><label>平台账号<input name="account" value="local" required /></label>
+        <label
+          >可见范围<select name="audience">
+            <option value="group">群聊</option>
+            <option value="direct">私聊</option>
+          </select></label
+        ><button class="primary" type="submit">创建会话</button>
+        <p class="feedback" role="status"></p>
+      </form>
+    </dialog>
+    <dialog id="model-dialog">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="取消添加">×</button>
+      </form>
+      <h2>添加模型服务</h2>
+      <form id="model-form" class="fields">
+        <label>配置名称<input name="name" required maxlength="80" /></label
+        ><label
+          >服务协议<select name="provider">
+            <option value="openai">OpenAI Responses</option>
+            <option value="openai_compatible">
+              OpenAI 兼容 · Chat Completions
+            </option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="qwen">通义千问 Qwen</option>
+            <option value="gemini">Google Gemini</option>
+          </select></label
+        >
+        <label>模型 ID<input name="model" required autocomplete="off" /></label
+        ><label
+          >API 根地址<input
+            name="base_url"
+            type="url"
+            placeholder="使用官方默认端点"
+        /></label>
+        <label
+          >API 密钥<input
+            name="key"
+            type="password"
+            autocomplete="new-password" /></label
+        ><label>推理强度<input name="effort" placeholder="服务默认" /></label>
+        <button class="primary" type="submit">保存服务</button>
+        <p class="feedback" role="status"></p>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,312 @@
+//! Versioned observations of language, media use and people inside a conversation.
+
+use crate::Scope;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Expression,
+    Jargon,
+    Sticker,
+    Person,
+    Memory,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MediaRef {
+    pub digest: String,
+    pub mime: String,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Basis {
+    #[default]
+    Observation,
+    SelfReport,
+    ThirdPartyClaim,
+    Inference,
+    ResearchEdit,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Learned {
+    #[serde(default)]
+    pub basis: Basis,
+    pub id: String,
+    pub kind: Kind,
+    pub scope: Scope,
+    pub speaker: String,
+    pub label: String,
+    pub detail: String,
+    pub version: u64,
+    pub at: i64,
+    pub evidence: Vec<String>,
+    pub media: Option<MediaRef>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Hint {
+    pub kind: Kind,
+    pub label: String,
+    pub detail: String,
+    pub quote: String,
+}
+
+pub struct Observation<'a> {
+    pub scope: &'a Scope,
+    pub event: &'a str,
+    pub speaker: &'a str,
+    pub display: &'a str,
+    pub text: &'a str,
+    pub media: Option<&'a MediaRef>,
+    pub at: i64,
+    pub basis: Basis,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Library {
+    versions: Vec<Learned>,
+}
+
+impl Library {
+    pub fn withdraw(&mut self, scope: &Scope, id: &str) {
+        self.versions
+            .retain(|v| v.scope != *scope || !v.evidence.iter().any(|e| e == id));
+    }
+    pub fn all(&self, scope: &Scope) -> Vec<&Learned> {
+        let mut latest = std::collections::BTreeMap::new();
+        for v in self.versions.iter().filter(|v| v.scope == *scope) {
+            latest.insert(&v.id, v);
+        }
+        latest.into_values().collect()
+    }
+    pub fn get(&self, scope: &Scope, id: &str) -> Option<&Learned> {
+        self.versions
+            .iter()
+            .rev()
+            .find(|r| r.scope == *scope && r.id == id)
+    }
+    pub fn history<'a>(
+        &'a self,
+        scope: &'a Scope,
+        id: &'a str,
+    ) -> impl Iterator<Item = &'a Learned> {
+        self.versions
+            .iter()
+            .filter(move |e| e.scope == *scope && e.id == id)
+    }
+
+    fn keep(
+        &mut self,
+        obs: &Observation<'_>,
+        kind: Kind,
+        label: &str,
+        detail: &str,
+        media: Option<&MediaRef>,
+    ) {
+        let label = label.trim();
+        let detail = detail.trim();
+        if label.is_empty()
+            || detail.is_empty()
+            || label.chars().count() > 128
+            || detail.chars().count() > 512
+        {
+            return;
+        }
+        let existing = self.versions.iter().rev().find(|v| {
+            v.scope == *obs.scope
+                && v.kind == kind
+                && v.speaker == obs.speaker
+                && if kind == Kind::Sticker {
+                    v.media.as_ref().map(|m| &m.digest) == media.map(|m| &m.digest)
+                } else {
+                    kind == Kind::Person || v.label.to_lowercase() == label.to_lowercase()
+                }
+        });
+        let (id, version, mut evidence) = match existing {
+            Some(v) if v.evidence.iter().any(|e| e == obs.event) => return,
+            Some(v) => (v.id.clone(), v.version + 1, v.evidence.clone()),
+            None => (
+                format!("learned-{}", uuid::Uuid::new_v4().simple()),
+                1,
+                vec![],
+            ),
+        };
+        evidence.push(obs.event.into());
+        self.versions.push(Learned {
+            basis: if obs.basis == Basis::Observation && matches!(kind, Kind::Person | Kind::Memory)
+            {
+                Basis::SelfReport
+            } else {
+                obs.basis
+            },
+            id,
+            kind,
+            scope: obs.scope.clone(),
+            speaker: obs.speaker.into(),
+            label: label.into(),
+            detail: detail.into(),
+            version,
+            at: obs.at,
+            evidence,
+            media: media.cloned(),
+        });
+    }
+
+    /// The source quote must exist in the authenticated observation. Inferred
+    /// profile claims remain attached to its speaker. Media is host-validated.
+    pub fn propose(&mut self, obs: &Observation<'_>, hint: &Hint) {
+        if hint.label.trim().is_empty()
+            || hint.quote.trim().is_empty()
+            || !obs.text.contains(&hint.quote)
+            || !hint.quote.contains(hint.label.trim())
+        {
+            return;
+        }
+        match hint.kind {
+            Kind::Expression | Kind::Jargon => {
+                self.keep(obs, hint.kind, &hint.label, &hint.detail, None)
+            }
+            Kind::Person => self.keep(obs, Kind::Person, obs.display, &hint.quote, None),
+            Kind::Memory => self.keep(obs, Kind::Memory, &hint.label, &hint.quote, None),
+            Kind::Sticker => {}
+        }
+    }
+
+    /// Always learn explicit definitions, first-person claims, repeated phrases
+    /// and observed sticker usage, including when a subject elects to stay quiet.
+    pub fn observe(&mut self, obs: &Observation<'_>, earlier_occurrence: Option<&str>) {
+        let text = obs.text.trim();
+        if let Some(media) = obs.media {
+            let name: String = if text.is_empty() {
+                "表情包".into()
+            } else {
+                text.chars().take(64).collect()
+            };
+            self.keep(obs, Kind::Sticker, &name, &name, Some(media));
+        }
+        if text.ends_with(['?', '？']) {
+            return;
+        }
+        let clean = |s: &str| {
+            s.trim_matches(|c: char| c.is_whitespace() || "“”‘’「」『』\"'。.!！".contains(c))
+                .to_owned()
+        };
+        for delimiter in ["就是指", "是指", "就是", " means "] {
+            if let Some((term, meaning)) = text.split_once(delimiter) {
+                let term = term.rsplit(['，', ',', '。']).next().unwrap_or(term).trim();
+                let term = term
+                    .strip_prefix("我们群里")
+                    .or_else(|| term.strip_prefix("我们群"))
+                    .unwrap_or(term);
+                let label = clean(term);
+                let description = clean(meaning);
+                self.keep(obs, Kind::Jargon, &label, &description, None);
+                break;
+            }
+        }
+        let lower = text.to_lowercase();
+        if [
+            "我喜欢",
+            "我叫",
+            "我擅长",
+            "我住在",
+            "i like ",
+            "i enjoy ",
+            "my name is ",
+            "i work as ",
+        ]
+        .iter()
+        .any(|q| lower.starts_with(q))
+        {
+            self.keep(obs, Kind::Person, obs.display, text, None);
+        }
+        if [
+            "我会",
+            "我答应",
+            "我记得",
+            "我约好",
+            "i will ",
+            "i promised ",
+            "i remember ",
+        ]
+        .iter()
+        .any(|q| lower.starts_with(q))
+        {
+            self.keep(obs, Kind::Memory, text, text, None);
+        }
+        if let Some(phrase) = text
+            .strip_prefix("我的口头禅是")
+            .or_else(|| text.strip_prefix("My catchphrase is "))
+        {
+            let phrase = clean(phrase);
+            self.keep(obs, Kind::Expression, &phrase, text, None);
+        } else if let Some(previous) = earlier_occurrence {
+            if (2..=36).contains(&text.chars().count()) {
+                let prior = Observation {
+                    event: previous,
+                    ..*obs
+                };
+                self.keep(&prior, Kind::Expression, text, text, None);
+                self.keep(obs, Kind::Expression, text, text, None);
+            }
+        }
+    }
+
+    pub fn recall(&self, scope: &Scope, speaker: &str, text: &str) -> Vec<Learned> {
+        let query = text.to_lowercase();
+        let matches = |v: &Learned| {
+            let label = v.label.to_lowercase();
+            if query.contains(&label) {
+                return 6;
+            }
+            if v.kind == Kind::Sticker && ["表情", "sticker"].iter().any(|w| query.contains(w)) {
+                return 5;
+            }
+            if v.kind == Kind::Expression
+                && ["口头禅", "catchphrase"].iter().any(|w| query.contains(w))
+                && v.speaker == speaker
+            {
+                return 5;
+            }
+            if v.kind == Kind::Memory
+                && (["答应", "承诺", "记得", "promise", "remember"]
+                    .iter()
+                    .any(|w| query.contains(w))
+                    || query.split(|c: char| !c.is_ascii_alphabetic()).any(|w| {
+                        w.len() >= 4
+                            && label
+                                .split_whitespace()
+                                .any(|word| word.trim_matches(|c: char| !c.is_alphabetic()) == w)
+                    })
+                    || query.chars().collect::<Vec<_>>().windows(2).any(|p| {
+                        p.iter().all(|c| ('一'..='鿿').contains(c))
+                            && label.contains(&p.iter().collect::<String>())
+                    }))
+            {
+                return 4;
+            }
+            if v.kind == Kind::Person && v.speaker == speaker {
+                return 3;
+            }
+            if v.kind == Kind::Expression && v.speaker == speaker && v.evidence.len() >= 2 {
+                return 1;
+            }
+            0
+        };
+        let mut known = self.all(scope);
+        known.retain(|v| matches(v) > 0);
+        known.sort_by_key(|v| {
+            (
+                std::cmp::Reverse(matches(v)),
+                std::cmp::Reverse(v.at),
+                &v.id,
+            )
+        });
+        known.into_iter().take(6).cloned().collect()
+    }
+}

@@ -61,6 +61,14 @@ impl Ledger {
         })
     }
 
+    pub fn release(&mut self, lease: &Lease, clock: &impl Clock) -> Result<()> {
+        self.change(clock, "release", |tx, state, at| {
+            Self::permit(tx, state, lease, at)?;
+            tx.execute("UPDATE life SET holder=NULL,expires=NULL", [])?;
+            Ok(((), true))
+        })
+    }
+
     pub(super) fn permit(
         tx: &Transaction<'_>,
         state: &Snapshot,

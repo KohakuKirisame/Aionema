@@ -1,1 +1,190 @@
-//! Hermes · Platform connections and optional adapters for MaiBot interfaces.
+//! Hermes · Native chat host, operator console and authenticated adapter ingress.
+
+pub mod config;
+pub mod web;
+
+use aionema_life::{Audience, BirthProfile, Grant, Scope};
+use aionema_runtime::store::{Ledger, Lifecycle, StoreError};
+use aionema_runtime::{Action, Choice, Clock, Context, Gate, LearnedKind, Model, Receipt, Sender};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, thiserror::Error)]
+pub enum HostError {
+    #[error("administrator authentication required")]
+    Unauthorized,
+    #[error("access denied")]
+    Forbidden,
+    #[error("{0}")]
+    Bad(&'static str),
+    #[error("resource not found")]
+    NotFound,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("local database error")]
+    Database(#[from] rusqlite::Error),
+    #[error("invalid configuration data")]
+    Json(#[from] serde_json::Error),
+    #[error("local file error")]
+    Io(#[from] std::io::Error),
+}
+
+pub struct WallClock;
+impl Clock for WallClock {
+    fn now(&self) -> i64 {
+        config::now()
+    }
+}
+pub fn default_scope() -> Scope {
+    Scope {
+        platform: "console".into(),
+        account: "local".into(),
+        audience: Audience::Group,
+        conversation: "工作室".into(),
+        topic: None,
+    }
+}
+pub fn room_id(scope: &Scope) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(scope).expect("serializable scope"))
+    )
+}
+pub fn life_path(data: &Path) -> PathBuf {
+    data.join("life.db")
+}
+
+pub fn initialize(data: &Path, admin_token: Option<&str>) -> Result<Option<String>, HostError> {
+    config::private_dir(data)?;
+    let path = life_path(data);
+    let mut ledger = if path.exists() {
+        Ledger::open(&path)?
+    } else {
+        let profile = BirthProfile {
+            name: "Aster".into(),
+            source: "native/chat".into(),
+            grants: vec![Grant {
+                scope: default_scope(),
+                can_send: true,
+            }],
+        };
+        match Ledger::create(&path, profile, &WallClock, Gate::Relevant) {
+            Ok(v) => v,
+            Err(StoreError::Occupied) => Ledger::open(&path)?,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    if ledger.snapshot()?.lifecycle() == Lifecycle::Staged {
+        ledger.transition(Lifecycle::Active, &WallClock)?;
+    }
+    config::Settings::open(&config::Settings::path(data))?.bootstrap(admin_token)
+}
+
+pub struct LocalChat;
+impl Model for LocalChat {
+    fn decide(&mut self, c: &Context) -> Result<Choice, String> {
+        let view = c.chat.as_ref().ok_or("expected conversation context")?;
+        let text = c.question.text.trim();
+        let lower = text.to_lowercase();
+        let asking = text.contains(['?', '？'])
+            || [
+                "什么意思",
+                "是什么",
+                "说过",
+                "记得",
+                "表情",
+                "口头禅",
+                "what",
+                "remember",
+                "sticker",
+            ]
+            .iter()
+            .any(|key| lower.contains(key));
+        if asking {
+            if (lower.contains("表情") || lower.contains("sticker"))
+                && view.learned.iter().any(|e| e.media.is_some())
+            {
+                let m = view.learned.iter().find_map(|e| e.media.as_ref()).unwrap();
+                return Ok(Choice::Sticker {
+                    digest: m.digest.clone(),
+                    text: String::new(),
+                });
+            }
+            let preferred = if ["口头禅", "catchphrase"].iter().any(|q| lower.contains(q)) {
+                Some(LearnedKind::Expression)
+            } else if ["记得", "答应", "承诺", "说过", "remember", "promise"]
+                .iter()
+                .any(|q| lower.contains(q))
+            {
+                Some(LearnedKind::Memory)
+            } else {
+                None
+            };
+            if let Some(item) = view
+                .learned
+                .iter()
+                .find(|e| preferred == Some(e.kind))
+                .or_else(|| {
+                    view.learned.iter().find(|e| {
+                        e.kind != LearnedKind::Sticker && lower.contains(&e.label.to_lowercase())
+                    })
+                })
+                .or_else(|| {
+                    view.learned.iter().find(|e| {
+                        e.kind == LearnedKind::Memory
+                            || (e.kind == LearnedKind::Person && e.speaker == c.question.speaker)
+                    })
+                })
+            {
+                return Ok(Choice::Reply(format!("{} · {}", item.label, item.detail)));
+            }
+        }
+        if view
+            .learned
+            .iter()
+            .any(|e| e.evidence.iter().any(|i| i == &c.question.id))
+        {
+            return Ok(Choice::Reply("记住了，下次在这个会话里还可以问我。".into()));
+        }
+        if ["你好", "hello", "hi"].contains(&lower.as_str()) {
+            return Ok(Choice::Reply("你好，我是 Aster。".into()));
+        }
+        if asking {
+            return Ok(Choice::Reply("这件事我还没有记下来。".into()));
+        }
+        Ok(Choice::Reply("我在听。".into()))
+    }
+}
+
+#[derive(Default)]
+struct ConsoleSender;
+impl Sender for ConsoleSender {
+    fn send(&mut self, action: &Action) -> Receipt {
+        Receipt::Delivered(format!("console/{}", action.idempotency_key()))
+    }
+}
+
+#[derive(Serialize)]
+pub struct Room {
+    pub id: String,
+    pub scope: Scope,
+}
+pub fn rooms(ledger: &Ledger) -> Result<Vec<Room>, HostError> {
+    Ok(ledger
+        .snapshot()?
+        .grants()
+        .iter()
+        .map(|g| Room {
+            id: room_id(&g.scope),
+            scope: g.scope.clone(),
+        })
+        .collect())
+}
+pub fn resolve(ledger: &Ledger, id: &str) -> Result<Scope, HostError> {
+    rooms(ledger)?
+        .into_iter()
+        .find(|r| r.id == id)
+        .map(|r| r.scope)
+        .ok_or(HostError::NotFound)
+}

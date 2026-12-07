@@ -1,0 +1,161 @@
+use super::*;
+use aionema_memory::learning::{Basis, Observation};
+
+impl Subject {
+    pub(super) fn withdrawn(&self, id: &str) -> bool {
+        self.events
+            .values()
+            .any(|e| matches!(&e.kind,EventKind::Withdraw{question} if question==id))
+    }
+
+    pub fn learned(&self, scope: &Scope) -> Vec<&Learned> {
+        self.library.all(scope)
+    }
+
+    pub(super) fn learn_observation(
+        &mut self,
+        e: &Event,
+        display: &str,
+        media: Option<&MediaRef>,
+        at: i64,
+    ) {
+        let prior = self
+            .trace
+            .iter()
+            .rev()
+            .filter(|t| t.stage == Stage::Observed)
+            .filter_map(|t| self.events.get(&t.event))
+            .find(|other| {
+                other.scope == e.scope
+                    && other.speaker == e.speaker
+                    && other.text.trim() == e.text.trim()
+                    && !self.withdrawn(&other.id)
+                    && matches!(other.kind, EventKind::Message { .. })
+            });
+        self.library.observe(
+            &Observation {
+                scope: &e.scope,
+                event: &e.id,
+                speaker: &e.speaker,
+                display,
+                text: &e.text,
+                media,
+                at,
+                basis: Basis::Observation,
+            },
+            prior.map(|other| other.id.as_str()),
+        );
+    }
+
+    pub(super) fn validate_plan(&self, p: &DecisionPlan, c: &Context) -> Result<(), Error> {
+        if let Choice::Sticker { .. } = &p.choice {
+            if self.chosen_media(&p.choice, c).is_none() {
+                return Err(Error::Model("unknown sticker in this conversation".into()));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn chosen_media(&self, choice: &Choice, c: &Context) -> Option<MediaRef> {
+        let Choice::Sticker { digest, .. } = choice else {
+            return None;
+        };
+        c.chat
+            .as_ref()?
+            .learned
+            .iter()
+            .filter(|v| v.kind == LearnedKind::Sticker && v.scope == c.question.scope)
+            .filter_map(|v| v.media.as_ref())
+            .find(|m| m.digest == *digest)
+            .cloned()
+    }
+    pub(super) fn apply_hints(&mut self, e: &Event, hints: &[Hint], at: i64) {
+        let EventKind::Message { display, media, .. } = &e.kind else {
+            return;
+        };
+        let observation = Observation {
+            scope: &e.scope,
+            event: &e.id,
+            speaker: &e.speaker,
+            display,
+            text: &e.text,
+            media: media.as_ref(),
+            basis: Basis::Inference,
+            at,
+        };
+        for hint in hints.iter().take(4) {
+            self.library.propose(&observation, hint);
+        }
+    }
+
+    /// The transcript contains observed messages and replies with a delivery receipt.
+    pub fn dialogue_history(&self, scope: &Scope, before: Option<&str>) -> Vec<DialogueLine> {
+        let mut lines = vec![];
+        let mut replies = BTreeMap::new();
+        let hidden: std::collections::BTreeSet<_> = self
+            .events
+            .values()
+            .filter_map(|e| match &e.kind {
+                EventKind::Withdraw { question } if e.scope == *scope => Some(question.as_str()),
+                _ => None,
+            })
+            .collect();
+        for row in &self.trace {
+            if before == Some(&row.event) && row.stage == Stage::Observed {
+                break;
+            }
+            if hidden.contains(row.event.as_str()) {
+                continue;
+            }
+            let Some(e) = self.event(&row.event).filter(|e| e.scope == *scope) else {
+                continue;
+            };
+            let EventKind::Message { display, media, .. } = &e.kind else {
+                continue;
+            };
+            match &row.stage {
+                Stage::Observed => lines.push(DialogueLine {
+                    event: e.id.clone(),
+                    scope: scope.clone(),
+                    speaker: e.speaker.clone(),
+                    display: display.clone(),
+                    at: row.at,
+                    from_subject: false,
+                    text: e.text.clone(),
+                    media: media.clone(),
+                }),
+                Stage::Decision { choice, .. } => {
+                    replies.insert(&e.id, choice);
+                }
+                Stage::Receipt(Receipt::Delivered(_)) => {
+                    if let Some(choice) = replies.remove(&e.id) {
+                        if let Some(text) = choice.message() {
+                            let media = match choice {
+                                Choice::Sticker { digest, .. } => self
+                                    .library
+                                    .all(scope)
+                                    .into_iter()
+                                    .filter_map(|x| x.media.as_ref())
+                                    .find(|m| m.digest == *digest)
+                                    .cloned(),
+                                _ => None,
+                            };
+                            lines.push(DialogueLine {
+                                event: e.id.clone(),
+                                scope: scope.clone(),
+                                speaker: self.birth.life_id.to_string(),
+                                display: self.birth.profile.name.clone(),
+                                at: row.at,
+                                from_subject: true,
+                                text: text.into(),
+                                media,
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        lines
+    }
+}

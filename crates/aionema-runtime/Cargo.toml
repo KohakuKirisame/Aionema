@@ -17,5 +17,8 @@ rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"
 uuid.workspace = true
 reqwest = { version = "0.12.24", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
+sha2.workspace = true
+image = { version = "0.25.6", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
 [dev-dependencies]
 tempfile = "3"

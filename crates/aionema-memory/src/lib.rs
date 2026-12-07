@@ -1,5 +1,7 @@
 //! Scoped, versioned statements with their original evidence.
 
+pub mod learning;
+
 use aionema_life::Scope;
 use serde::{Deserialize, Serialize};
 

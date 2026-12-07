@@ -1,6 +1,8 @@
 //! Native event ingestion, evidence assembly and the boundary around simulated actions.
 
+mod dialogue;
 mod event;
+pub use aionema_memory::learning::{Hint, Kind as LearnedKind, Learned, MediaRef};
 pub mod provider;
 pub mod store;
 pub use aionema_memory::SourceKind;
@@ -40,6 +42,10 @@ pub enum Error {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Queued {
     #[serde(default)]
+    expected_chat: Option<Vec<(String, u64)>>,
+    #[serde(default)]
+    expected_evidence: Option<Vec<String>>,
+    #[serde(default)]
     decision_cursor: usize,
     #[serde(default)]
     related: Vec<String>,
@@ -55,8 +61,12 @@ struct Queued {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subject {
     birth: Birth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grants: Option<Vec<aionema_life::Grant>>,
     gate: Gate,
     memory: Memory,
+    #[serde(default)]
+    library: aionema_memory::learning::Library,
     #[serde(default)]
     character: Character,
     #[serde(default)]
@@ -71,9 +81,11 @@ impl Subject {
     /// Start with empty native storage and append the birth record.
     pub fn born(profile: BirthProfile, clock: &impl Clock, gate: Gate) -> Result<Self, Error> {
         Ok(Self {
+            grants: None,
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
             memory: Memory::default(),
+            library: Default::default(),
             character: Character::default(),
             motivation: Motivation::default(),
             events: BTreeMap::new(),
@@ -112,7 +124,11 @@ impl Subject {
     }
 
     fn grant(&self, scope: &Scope) -> Option<&aionema_life::Grant> {
-        self.birth.profile.grants.iter().find(|g| g.scope == *scope)
+        self.grants().iter().find(|g| g.scope == *scope)
+    }
+
+    pub fn grants(&self) -> &[aionema_life::Grant] {
+        self.grants.as_deref().unwrap_or(&self.birth.profile.grants)
     }
 
     fn check_time(&self, at: i64) -> Result<(), Error> {
@@ -160,10 +176,12 @@ impl Subject {
             | EventKind::FollowUp { question }
             | EventKind::Withdraw { question } => question.trim().is_empty(),
             EventKind::Chat => false,
+            EventKind::Message { display, .. } => display.trim().is_empty(),
         };
         if event.id.trim().is_empty()
             || event.speaker.trim().is_empty()
-            || event.text.trim().is_empty()
+            || (event.text.trim().is_empty()
+                && !matches!(event.kind, EventKind::Message { media: Some(_), .. }))
             || empty_ref
         {
             return Err(Error::InvalidEvent);
@@ -175,7 +193,10 @@ impl Subject {
                     && target.speaker == event.speaker
                     && matches!(
                         target.kind,
-                        EventKind::Question { .. } | EventKind::Chat | EventKind::FollowUp { .. }
+                        EventKind::Question { .. }
+                            | EventKind::Chat
+                            | EventKind::FollowUp { .. }
+                            | EventKind::Message { .. }
                     )
             }) {
                 return Err(Error::InvalidEvent);
@@ -184,6 +205,32 @@ impl Subject {
         let id = event.id.clone();
         let mut nomination = None;
         match &event.kind {
+            EventKind::Withdraw { question } => {
+                self.library.withdraw(&event.scope, question);
+            }
+            EventKind::Message {
+                display,
+                addressed,
+                media,
+                deadline,
+            } => {
+                self.learn_observation(&event, display, media.as_ref(), at);
+                if nominate {
+                    let relevant = !self
+                        .library
+                        .recall(&event.scope, &event.speaker, &event.text)
+                        .is_empty();
+                    let stage = if at >= *deadline {
+                        Stage::Expired
+                    } else if *addressed || self.gate == Gate::Relevant && relevant {
+                        self.pending.insert(id.clone());
+                        Stage::Nominated
+                    } else {
+                        Stage::Gated
+                    };
+                    nomination = Some((stage, vec![id.clone()]));
+                }
+            }
             EventKind::Statement {
                 key,
                 replaces,
@@ -253,7 +300,20 @@ impl Subject {
         let dispositions = key
             .map(|key| self.character.about(&question.scope, key))
             .unwrap_or_default();
+        let chat = matches!(question.kind, EventKind::Message { .. }).then(|| {
+            let mut history = self.dialogue_history(&question.scope, Some(id));
+            if history.len() > 12 {
+                history.drain(..history.len() - 12);
+            }
+            ChatView {
+                history,
+                learned: self
+                    .library
+                    .recall(&question.scope, &question.speaker, &question.text),
+            }
+        });
         Context {
+            chat,
             related: vec![],
             dispositions,
             question: question.clone(),
@@ -275,7 +335,8 @@ impl Subject {
         }) {
             return Some((Stage::Answered, vec![id.to_owned(), answer.id.clone()]));
         }
-        if matches!(event.kind, EventKind::Question { deadline, .. } if at >= deadline) {
+        if matches!(event.kind, EventKind::Question { deadline, .. }|EventKind::Message{deadline,..} if at >= deadline)
+        {
             return Some((Stage::Expired, vec![id.to_owned()]));
         }
         None
@@ -300,7 +361,8 @@ impl Subject {
         let context = self.context(id, at);
         let evidence = context.evidence();
         let input_bytes = serde_json::to_vec(&context)?.len();
-        let (choice, model_call) = model.decide_with_metadata(&context).map_err(Error::Model)?;
+        let plan = model.plan(&context).map_err(Error::Model)?;
+        self.validate_plan(&plan, &context)?;
         let finished = clock.now();
         if finished < at {
             return Err(Error::Clock);
@@ -314,14 +376,7 @@ impl Subject {
             self.log(finished, id, Stage::EvidenceChanged, evidence);
             return Ok(());
         }
-        self.record_choice(
-            id,
-            finished,
-            context,
-            (choice, model_call),
-            input_bytes,
-            None,
-        );
+        self.record_choice(id, finished, context, plan, input_bytes, None);
         Ok(())
     }
 
@@ -330,22 +385,46 @@ impl Subject {
         id: &str,
         at: i64,
         context: Context,
-        decision: (Choice, Option<ModelCall>),
+        decision: DecisionPlan,
         input_bytes: usize,
         deadline: Option<i64>,
     ) {
-        let (choice, model_call) = decision;
+        let DecisionPlan {
+            choice,
+            model: model_call,
+            learning,
+        } = decision;
+        let media = self.chosen_media(&choice, &context);
+        self.apply_hints(&context.question, &learning, at);
         let evidence = context.evidence();
-        if let Choice::Reply(text) = &choice {
+        let (expected_chat, expected_evidence) = if context.chat.is_some() {
+            let mut fresh = self.context(id, at);
+            fresh.related = context.related.clone();
+            (
+                fresh.chat.as_ref().map(|c| {
+                    c.learned
+                        .iter()
+                        .map(|k| (k.id.clone(), k.version))
+                        .collect()
+                }),
+                Some(fresh.evidence()),
+            )
+        } else {
+            (None, None)
+        };
+        if let Some(text) = choice.message() {
             self.outbox.insert(
                 id.to_owned(),
                 Queued {
+                    expected_chat,
+                    expected_evidence,
                     decision_cursor: self.trace.len(),
                     action: Action {
+                        media,
                         life_id: self.birth.life_id,
                         question: id.into(),
                         scope: context.question.scope,
-                        text: text.clone(),
+                        text: text.into(),
                     },
                     dispositions: context.dispositions,
                     related: context.related.into_iter().map(|e| e.id).collect(),
@@ -409,8 +488,21 @@ impl Subject {
             .filter_map(|id| self.event(id).cloned())
             .collect();
         let current = context.evidence();
-        (current != queued.evidence || context.dispositions != queued.dispositions)
-            .then_some((Stage::EvidenceChanged, current))
+        (current.as_slice()
+            != queued
+                .expected_evidence
+                .as_deref()
+                .unwrap_or(&queued.evidence)
+            || context.dispositions != queued.dispositions
+            || queued.expected_chat.as_ref().is_some_and(|expected| {
+                context.chat.as_ref().is_none_or(|c| {
+                    c.learned
+                        .iter()
+                        .map(|k| (&k.id, k.version))
+                        .ne(expected.iter().map(|(id, v)| (id, *v)))
+                })
+            }))
+        .then_some((Stage::EvidenceChanged, current))
     }
 
     fn cancel_work(&mut self, at: i64) {

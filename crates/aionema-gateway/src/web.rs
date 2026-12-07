@@ -1,0 +1,622 @@
+//! Loopback-first HTTP console and a separate, authenticated message adapter contract.
+
+use super::*;
+use aionema_runtime::store::chat::{ChatInput, MAX_MEDIA};
+use aionema_runtime::store::{DeliveryStatus, ReceiptLookup};
+use axum::{
+    Extension, Json, Router,
+    body::Body,
+    extract::{DefaultBodyLimit, Path as Route, Query, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use subtle::ConstantTimeEq;
+
+#[derive(Clone)]
+pub struct App {
+    pub data: PathBuf,
+    serial: Arc<tokio::sync::Mutex<()>>,
+    bridge: Option<[u8; 32]>,
+}
+impl App {
+    pub fn new(data: PathBuf, gateway_token: Option<String>) -> Result<Self, HostError> {
+        if gateway_token.as_ref().is_some_and(|s| s.len() < 24) {
+            return Err(HostError::Bad("adapter token needs at least 24 characters"));
+        }
+        Ok(Self {
+            data,
+            serial: Default::default(),
+            bridge: gateway_token.map(|s| Sha256::digest(s).into()),
+        })
+    }
+    fn settings(&self) -> Result<config::Settings, HostError> {
+        config::Settings::open(&config::Settings::path(&self.data))
+    }
+    pub(crate) fn ledger(&self) -> Result<Ledger, HostError> {
+        Ok(Ledger::open(life_path(&self.data))?)
+    }
+}
+
+impl IntoResponse for HostError {
+    fn into_response(self) -> Response {
+        let (status, message) = match self {
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "请使用管理员访问令牌登录。".into(),
+            ),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "此操作未获授权。".into()),
+            Self::NotFound => (StatusCode::NOT_FOUND, "没有找到这项资料。".into()),
+            Self::Bad(m) => (StatusCode::BAD_REQUEST, m.to_owned()),
+            Self::Store(StoreError::Core(aionema_runtime::Error::Scope)) => {
+                (StatusCode::FORBIDDEN, "此会话未获授权。".into())
+            }
+            Self::Store(StoreError::Core(aionema_runtime::Error::Model(m))) => {
+                (StatusCode::BAD_GATEWAY, m)
+            }
+            Self::Store(StoreError::Core(aionema_runtime::Error::InvalidEvent)) => {
+                (StatusCode::BAD_REQUEST, "消息或图片格式无效。".into())
+            }
+            Self::Store(StoreError::Inactive | StoreError::Stale | StoreError::Lease) => (
+                StatusCode::CONFLICT,
+                "主体状态已变化，请刷新后重试。".into(),
+            ),
+            Self::Store(StoreError::Core(aionema_runtime::Error::Conflict)) => {
+                (StatusCode::CONFLICT, "消息编号已经用于其他内容。".into())
+            }
+            Self::Store(StoreError::Research(m) | StoreError::Budget(m)) => {
+                (StatusCode::CONFLICT, m.to_owned())
+            }
+            _ => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "本地服务未能完成此操作。".into(),
+            ),
+        };
+        (status, Json(json!({"error":message}))).into_response()
+    }
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, HostError> + Send + 'static,
+) -> Result<T, HostError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|_| HostError::Bad("local worker stopped"))?
+}
+
+fn cookie(h: &HeaderMap) -> Option<&str> {
+    h.get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .map(str::trim)
+        .find_map(|s| s.strip_prefix("aionema_session="))
+}
+fn local_write(headers: &HeaderMap) -> Result<(), HostError> {
+    if headers
+        .get("x-aionema-request")
+        .and_then(|v| v.to_str().ok())
+        != Some("console")
+    {
+        return Err(HostError::Forbidden);
+    }
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let uri = origin
+            .to_str()
+            .ok()
+            .and_then(|s| s.parse::<axum::http::Uri>().ok())
+            .ok_or(HostError::Forbidden)?;
+        let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
+        if !matches!(uri.scheme_str(), Some("http" | "https"))
+            || host.is_none()
+            || uri.authority().map(|a| a.as_str()) != host
+        {
+            return Err(HostError::Forbidden);
+        }
+    }
+    Ok(())
+}
+async fn admin(
+    State(app): State<App>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, HostError> {
+    if req.method() != Method::GET && req.method() != Method::HEAD {
+        local_write(req.headers())?;
+    }
+    let token = cookie(req.headers())
+        .ok_or(HostError::Unauthorized)?
+        .to_owned();
+    let op = blocking(move || app.settings()?.session(&token)).await?;
+    req.extensions_mut().insert(op);
+    Ok(next.run(req).await)
+}
+async fn secure(mut r: Response) -> Response {
+    let h = r.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(header::CONTENT_SECURITY_POLICY,HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"));
+    r
+}
+#[derive(Deserialize)]
+struct Login {
+    token: String,
+}
+async fn login(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(x): Json<Login>,
+) -> Result<Response, HostError> {
+    local_write(&h)?;
+    let (session, op) = blocking(move || app.settings()?.login(&x.token)).await?;
+    let secure = if h
+        .get(header::ORIGIN)
+        .and_then(|x| x.to_str().ok())
+        .is_some_and(|s| s.starts_with("https://"))
+    {
+        "; Secure"
+    } else {
+        ""
+    };
+    Ok(([(header::SET_COOKIE,format!("aionema_session={session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200{secure}"))],Json(op)).into_response())
+}
+async fn logout(State(app): State<App>, h: HeaderMap) -> Result<Response, HostError> {
+    let session = cookie(&h).ok_or(HostError::Unauthorized)?.to_owned();
+    blocking(move || app.settings()?.logout(&session)).await?;
+    Ok((
+        [(
+            header::SET_COOKIE,
+            "aionema_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+        )],
+        StatusCode::NO_CONTENT,
+    )
+        .into_response())
+}
+async fn state(
+    State(app): State<App>,
+    Extension(op): Extension<config::Operator>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move ||{
+        let ledger=app.ledger()?;let s=ledger.snapshot()?;
+        Ok(Json(json!({"operator":op,"life":s.birth().life_id,"name":s.birth().profile.name,"lifecycle":s.lifecycle(),
+            "rooms":rooms(&ledger)?,"profiles":app.settings()?.profiles()?})))
+    }).await
+}
+#[derive(Deserialize)]
+struct ChangeLife {
+    active: bool,
+}
+async fn change_life(
+    State(app): State<App>,
+    Json(x): Json<ChangeLife>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move || {
+        let mut ledger = app.ledger()?;
+        ledger.transition(
+            if x.active {
+                Lifecycle::Active
+            } else {
+                Lifecycle::Suspended
+            },
+            &WallClock,
+        )?;
+        Ok(Json(json!({"lifecycle":ledger.snapshot()?.lifecycle()})))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct NewRoom {
+    conversation: String,
+    platform: Option<String>,
+    account: Option<String>,
+    direct: Option<bool>,
+}
+async fn add_room(State(app): State<App>, Json(x): Json<NewRoom>) -> Result<Json<Room>, HostError> {
+    blocking(move || {
+        let platform = x.platform.unwrap_or_else(|| "console".into());
+        if !["console", "bridge", "onebot", "telegram"].contains(&platform.as_str()) {
+            return Err(HostError::Bad("unsupported platform"));
+        }
+        if x.conversation.trim().is_empty() || x.conversation.len() > 200 {
+            return Err(HostError::Bad("invalid conversation"));
+        }
+        let scope = Scope {
+            platform,
+            account: x.account.unwrap_or_else(|| "local".into()),
+            audience: if x.direct.unwrap_or(false) {
+                Audience::Direct
+            } else {
+                Audience::Group
+            },
+            conversation: x.conversation.trim().into(),
+            topic: None,
+        };
+        app.ledger()?.grant_chat_scope(
+            Grant {
+                scope: scope.clone(),
+                can_send: true,
+            },
+            &WallClock,
+        )?;
+        Ok(Json(Room {
+            id: room_id(&scope),
+            scope,
+        }))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct SendMessage {
+    id: String,
+    text: String,
+    attachment: Option<String>,
+}
+async fn conversation(
+    State(app): State<App>,
+    Route(id): Route<String>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let scope = resolve(&ledger, &id)?;
+        Ok(Json(
+            json!({"messages":ledger.snapshot()?.dialogue(&scope)}),
+        ))
+    })
+    .await
+}
+#[derive(Deserialize, Default)]
+struct Filter {
+    q: Option<String>,
+    kind: Option<LearnedKind>,
+}
+async fn catalog(
+    State(app): State<App>,
+    Route(id): Route<String>,
+    Query(filter): Query<Filter>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let scope = resolve(&ledger, &id)?;
+        let snap = ledger.snapshot()?;
+        let mut rows = snap.catalog(&scope);
+        let q = filter.q.unwrap_or_default().to_lowercase();
+        rows.retain(|v| {
+            filter.kind.is_none_or(|k| k == v.kind)
+                && [&v.label, &v.detail, &v.speaker]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(&q))
+        });
+        Ok(Json(json!({"items":rows})))
+    })
+    .await
+}
+async fn detail(
+    State(app): State<App>,
+    Route((room, id)): Route<(String, String)>,
+) -> Result<Json<Value>, HostError> {
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let scope = resolve(&ledger, &room)?;
+        let snap = ledger.snapshot()?;
+        let versions = snap.item_history(&scope, &id);
+        let last = versions.last().ok_or(HostError::NotFound)?;
+        let evidence: Vec<_> = last
+            .evidence
+            .iter()
+            .filter_map(|id| snap.event(id).filter(|e| e.scope == scope))
+            .collect();
+        Ok(Json(
+            json!({"current":last,"versions":versions,"evidence":evidence}),
+        ))
+    })
+    .await
+}
+async fn media(
+    State(app): State<App>,
+    Route((room, digest)): Route<(String, String)>,
+) -> Result<Response, HostError> {
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let scope = resolve(&ledger, &room)?;
+        let (mime, bytes) = ledger
+            .chat_media(&scope, &digest)?
+            .ok_or(HostError::NotFound)?;
+        Ok(([(header::CONTENT_TYPE, mime)], Body::from(bytes)).into_response())
+    })
+    .await
+}
+fn decode(value: Option<String>) -> Result<Option<Vec<u8>>, HostError> {
+    value
+        .map(|s| {
+            if s.len() > 4 * MAX_MEDIA.div_ceil(3) {
+                return Err(HostError::Bad("image exceeds 2 MiB"));
+            }
+            STANDARD
+                .decode(s)
+                .map_err(|_| HostError::Bad("invalid image encoding"))
+        })
+        .transpose()
+}
+pub(crate) fn event_id(scope: &Scope, id: &str) -> Result<String, HostError> {
+    if id.trim().is_empty() || id.len() > 200 {
+        return Err(HostError::Bad("invalid message id"));
+    }
+    Ok(format!("chat/{}/{id}", room_id(scope)))
+}
+fn respond(
+    app: &App,
+    ledger: &mut Ledger,
+    scope: &Scope,
+    id: &str,
+    sender: &mut impl Sender,
+) -> Result<Option<DeliveryStatus>, HostError> {
+    if let Some(mut model) = app.settings()?.model(scope)? {
+        ledger.decide(id, &WallClock, &mut model)?;
+    } else {
+        ledger.decide(id, &WallClock, &mut LocalChat)?;
+    }
+    if !ledger.snapshot()?.queued_reply(id) {
+        return Ok(ledger.delivery_status(id)?);
+    }
+    let lease = ledger.acquire(config::now() + 60_000, &WallClock)?;
+    let sent = ledger.dispatch(id, &lease, &WallClock, sender);
+    ledger.release(&lease, &WallClock)?;
+    Ok(sent?)
+}
+async fn send(
+    State(app): State<App>,
+    Extension(op): Extension<config::Operator>,
+    Route(room): Route<String>,
+    Json(x): Json<SendMessage>,
+) -> Result<Json<Value>, HostError> {
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        let mut ledger = app.ledger()?;
+        let scope = resolve(&ledger, &room)?;
+        if scope.platform != "console" {
+            return Err(HostError::Forbidden);
+        }
+        let id = event_id(&scope, &x.id)?;
+        ledger.receive_chat(
+            ChatInput {
+                id: id.clone(),
+                scope: scope.clone(),
+                speaker: format!("operator/{}", op.name),
+                display: op.name,
+                text: x.text,
+                addressed: true,
+                platform_time: None,
+                attachment: decode(x.attachment)?,
+            },
+            &WallClock,
+        )?;
+        let result = respond(&app, &mut ledger, &scope, &id, &mut ConsoleSender)?;
+        let snap = ledger.snapshot()?;
+        let decision = snap.trace().iter().rev().find_map(|t| {
+            if t.event == id {
+                match &t.stage {
+                    aionema_runtime::Stage::Decision { choice, .. } => Some(choice),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        });
+        Ok(Json(
+            json!({"decision":decision,"delivery":result,"messages":snap.dialogue(&scope)}),
+        ))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct SaveProfile {
+    name: String,
+    config: Value,
+    key: Option<String>,
+}
+async fn save_profile(
+    State(app): State<App>,
+    Json(x): Json<SaveProfile>,
+) -> Result<Json<Value>, HostError> {
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        let settings = app.settings()?;
+        settings.save_profile(&x.name, x.config, x.key)?;
+        Ok(Json(settings.profiles()?))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct SelectProfile {
+    room: String,
+    name: Option<String>,
+}
+async fn select_profile(
+    State(app): State<App>,
+    Json(x): Json<SelectProfile>,
+) -> Result<Json<Value>, HostError> {
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        let settings = app.settings()?;
+        resolve(&app.ledger()?, &x.room)?;
+        settings.select(&x.room, x.name.as_deref())?;
+        Ok(Json(settings.profiles()?))
+    })
+    .await
+}
+
+fn bridge_auth(app: &App, headers: &HeaderMap) -> Result<(), HostError> {
+    let expected = app.bridge.ok_or(HostError::Forbidden)?;
+    let token = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .ok_or(HostError::Unauthorized)?;
+    let supplied: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    if !bool::from(expected.ct_eq(&supplied)) {
+        return Err(HostError::Unauthorized);
+    }
+    Ok(())
+}
+#[derive(Deserialize)]
+struct BridgeMessage {
+    room: String,
+    id: String,
+    speaker: String,
+    display: String,
+    text: String,
+    addressed: bool,
+    platform_time: Option<i64>,
+    attachment: Option<String>,
+}
+#[derive(Default)]
+struct Handoff(Option<Action>);
+impl Sender for Handoff {
+    fn send(&mut self, a: &Action) -> Receipt {
+        self.0 = Some(a.clone());
+        Receipt::Unknown
+    }
+}
+async fn ingress(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(x): Json<BridgeMessage>,
+) -> Result<Json<Value>, HostError> {
+    bridge_auth(&app, &h)?;
+    let _turn = app.serial.clone().lock_owned().await;
+    blocking(move || {
+        let mut ledger = app.ledger()?;
+        let scope = resolve(&ledger, &x.room)?;
+        if scope.platform != "bridge" {
+            return Err(HostError::Forbidden);
+        }
+        let id = event_id(&scope, &x.id)?;
+        ledger.receive_chat(
+            ChatInput {
+                id: id.clone(),
+                scope: scope.clone(),
+                speaker: x.speaker,
+                display: x.display,
+                text: x.text,
+                addressed: x.addressed || scope.audience == Audience::Direct,
+                platform_time: x.platform_time,
+                attachment: decode(x.attachment)?,
+            },
+            &WallClock,
+        )?;
+        let mut sender = Handoff::default();
+        let status = respond(&app, &mut ledger, &scope, &id, &mut sender)?;
+        let attachment = sender
+            .0
+            .as_ref()
+            .and_then(|a| a.media.as_ref())
+            .map(|m| ledger.chat_media(&scope, &m.digest))
+            .transpose()?
+            .flatten()
+            .map(|(mime, b)| json!({"mime":mime,"data":STANDARD.encode(b)}));
+        Ok(Json(
+            json!({"event":id,"action":sender.0,"attachment":attachment,"status":status}),
+        ))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct Confirmation {
+    room: String,
+    id: String,
+    receipt: String,
+}
+async fn confirm(
+    State(app): State<App>,
+    h: HeaderMap,
+    Json(x): Json<Confirmation>,
+) -> Result<Json<Value>, HostError> {
+    bridge_auth(&app, &h)?;
+    blocking(move || {
+        let mut ledger = app.ledger()?;
+        let scope = resolve(&ledger, &x.room)?;
+        if scope.platform != "bridge" {
+            return Err(HostError::Forbidden);
+        }
+        let id = event_id(&scope, &x.id)?;
+        if x.receipt.trim().is_empty() || x.receipt.len() > 512 {
+            return Err(HostError::Bad("invalid delivery receipt"));
+        }
+        struct Confirm(String);
+        impl ReceiptLookup for Confirm {
+            fn lookup(&mut self, _: &str) -> Receipt {
+                Receipt::Delivered(self.0.clone())
+            }
+        }
+        Ok(Json(
+            json!({"status":ledger.reconcile(&id,&WallClock,&mut Confirm(x.receipt))?}),
+        ))
+    })
+    .await
+}
+pub fn router(app: App) -> Router {
+    let protected = Router::new()
+        .route("/api/state", get(state))
+        .route("/api/logout", post(logout))
+        .route("/api/lifecycle", post(change_life))
+        .route("/api/rooms", post(add_room))
+        .route("/api/rooms/{room}/messages", get(conversation).post(send))
+        .route("/api/rooms/{room}/catalog", get(catalog))
+        .route("/api/rooms/{room}/catalog/{id}", get(detail))
+        .route("/api/rooms/{room}/media/{digest}", get(media))
+        .route("/api/profiles", post(save_profile))
+        .route("/api/profiles/active", post(select_profile))
+        .route_layer(middleware::from_fn_with_state(app.clone(), admin));
+    Router::new()
+        .route(
+            "/",
+            get(|| async { Html(include_str!("../web/index.html")) }),
+        )
+        .route(
+            "/app.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../web/app.css"),
+                )
+            }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/brand.svg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    include_str!("../../../assets/brand/aionema.svg"),
+                )
+            }),
+        )
+        .route("/health", get(|| async { Json(json!({"status":"ok"})) }))
+        .route("/api/login", post(login))
+        .route("/gateway/messages", post(ingress))
+        .route("/gateway/receipts", post(confirm))
+        .merge(protected)
+        .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
+        .layer(middleware::map_response(secure))
+        .with_state(app)
+}

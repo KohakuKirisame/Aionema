@@ -10,6 +10,12 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
+## A conversation that leaves a record
+
+Teach Aster a group expression or share a sticker, then ask about it later. The operator console brings the conversation and its scoped learning catalog together. Administrators can open an entry, inspect its sources, and follow its revisions. Group members interact through their chat adapter.
+
+![Aionema operator console](assets/screens/console.png)
+
 ## A promise under the stars
 
 > “Who has the chart?”<br>
@@ -41,6 +47,6 @@ Two people ask about the same chart. Aster gets one opportunity to consider both
 
 **Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Follow each new choice back to the model that made it and the usage its service reported. [Choose a model provider](docs/guides/providers.en.md)
 
-The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Online chat and optional MaiBot agent import are planned integrations.
+The default replay runs locally with synthetic events, fixed model choices and a simulated sender. Platform-specific adapters and optional MaiBot agent import have separate release gates.
 
 [Documentation](docs/README.md) · [Source](crates) · [Give feedback](https://github.com/KohakuKirisame/Aionema/issues)

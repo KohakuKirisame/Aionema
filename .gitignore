@@ -36,3 +36,13 @@
 !/docs/guides/providers.en.md
 !/docs/guides/providers.zh-CN.md
 !/docs/guides/providers.example.json
+!/crates/aionema-gateway/web/
+!/crates/aionema-gateway/web/index.html
+!/crates/aionema-gateway/web/app.css
+!/crates/aionema-gateway/web/app.js
+!/crates/aionema-gateway/tests/
+!/crates/aionema-gateway/tests/console.rs
+!/docs/guides/adapter.en.md
+!/docs/guides/adapter.zh-CN.md
+!/assets/screens/
+!/assets/screens/console.png

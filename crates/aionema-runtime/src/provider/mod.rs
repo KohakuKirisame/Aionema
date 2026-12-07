@@ -3,7 +3,7 @@
 mod wire;
 
 use crate::store::study::{StudyChoice, StudyInput, StudyModel};
-use crate::{Choice, Context, Model, ModelCall, TokenQuote};
+use crate::{Choice, Context, DecisionPlan, Model, ModelCall, TokenQuote};
 use aionema_life::Scope;
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
@@ -210,6 +210,19 @@ pub struct ApiModel {
 }
 
 impl Profiles {
+    pub fn connect_with(
+        &self,
+        name: &str,
+        scopes: Vec<Scope>,
+        lookup: impl FnOnce(&str) -> Option<String>,
+    ) -> Result<ApiModel, ProviderError> {
+        let p = self
+            .providers
+            .get(name)
+            .ok_or(ProviderError::UnknownProfile)?
+            .clone();
+        ApiModel::connect(name, p, scopes, lookup)
+    }
     pub fn connect(&self, name: &str, scopes: Vec<Scope>) -> Result<ApiModel, ProviderError> {
         let profile = self
             .providers
@@ -290,6 +303,10 @@ impl ApiModel {
             || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
             || context.dispositions.iter().any(|t| t.scope != *scope)
             || context.related.iter().any(|e| e.scope != *scope)
+            || context.chat.as_ref().is_some_and(|c| {
+                c.history.iter().any(|e| e.scope != *scope)
+                    || c.learned.iter().any(|e| e.scope != *scope)
+            })
         {
             return Err(ProviderError::Scope);
         }
@@ -297,12 +314,30 @@ impl ApiModel {
     }
 
     pub fn infer(&self, context: &Context) -> Result<(Choice, ModelCall), ProviderError> {
+        let plan = self.proposal(context)?;
+        Ok((
+            plan.choice,
+            plan.model.expect("HTTP responses carry model metadata"),
+        ))
+    }
+
+    fn proposal(&self, context: &Context) -> Result<DecisionPlan, ProviderError> {
         self.authorize_context(context)?;
-        let scope = &context.question.scope;
         let data = serde_json::to_string(context)
             .map_err(|_| ProviderError::Config("could not encode context"))?;
-        let (answer, call) = self.generate(scope, wire::TEMPLATE, wire::INSTRUCTIONS, &data)?;
-        Ok((wire::candidate(&answer)?, call))
+        let (template, instructions) = wire::template(context);
+        let (answer, call) =
+            self.generate(&context.question.scope, template, instructions, &data)?;
+        let (choice, learning) = if context.chat.is_some() {
+            wire::chat_candidate(&answer)?
+        } else {
+            (wire::candidate(&answer)?, vec![])
+        };
+        Ok(DecisionPlan {
+            choice,
+            model: Some(call),
+            learning,
+        })
     }
 
     fn generate(
@@ -358,10 +393,13 @@ impl ApiModel {
 }
 
 impl Model for ApiModel {
+    fn plan(&mut self, c: &Context) -> Result<DecisionPlan, String> {
+        self.proposal(c).map_err(|e| e.to_string())
+    }
     fn token_quote(&self, input: &Context) -> Result<TokenQuote, String> {
         self.authorize_context(input).map_err(|e| e.to_string())?;
         let data = serde_json::to_string(input).map_err(|_| "could not encode context")?;
-        let mut body = self.profile.request(wire::INSTRUCTIONS, &data);
+        let mut body = self.profile.request(wire::template(input).1, &data);
         let tokens = if let Some(tokenizer) = &self.tokenizer {
             tokenizer.count(&self.profile.model, &body)?
         } else {

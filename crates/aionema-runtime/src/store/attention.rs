@@ -119,8 +119,10 @@ impl Attention {
         self.limits.checkpoint_bytes
     }
     fn storage(&mut self, event: &Event) -> Result<()> {
-        let bytes = size(event)?;
-        let scope = conversation(&event.scope);
+        self.charge_bytes(&event.scope, size(event)?)
+    }
+    pub(super) fn charge_bytes(&mut self, scope: &Scope, bytes: u64) -> Result<()> {
+        let scope = conversation(scope);
         let old = self.stored.iter().position(|s| s.scope == scope);
         let total = self
             .retained
@@ -223,6 +225,18 @@ impl Attention {
                 at.saturating_add(self.limits.window_ms),
                 Some(question.as_str()),
             ),
+            EventKind::Message {
+                addressed,
+                deadline,
+                ..
+            } => {
+                let found = self.policy == Policy::Relevant
+                    && !subject
+                        .library
+                        .recall(&e.scope, &e.speaker, &e.text)
+                        .is_empty();
+                (*addressed, found, *deadline, None)
+            }
             EventKind::Chat => (false, false, at.saturating_add(self.limits.window_ms), None),
         };
         if deadline <= at {
@@ -513,6 +527,14 @@ impl Ledger {
             for e in state.subject.events.values() {
                 a.storage(e)?;
             }
+            let mut media =
+                tx.prepare("SELECT scope,SUM(length(data)) FROM chat_media GROUP BY scope")?;
+            let records =
+                media.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+            for row in records {
+                let (scope, bytes) = row?;
+                a.charge_bytes(&serde_json::from_str(&scope)?, bytes as u64)?;
+            }
             state.attention = Some(a);
             Ok(((), true))
         })
@@ -581,14 +603,19 @@ impl Ledger {
         let Some((charged_day, reserved)) = reservation else {
             return Ok(());
         };
-        let generated = model.decide_with_metadata(&ctx);
+        let generated = model.plan(&ctx).and_then(|p| {
+            base.subject
+                .validate_plan(&p, &ctx)
+                .map(|_| p)
+                .map_err(|e| e.to_string())
+        });
         let failed = generated.as_ref().err().cloned();
         self.change(clock, "settle_model", |tx, state, at| {
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
             let usage = generated
                 .as_ref()
                 .ok()
-                .and_then(|(_, m)| m.as_ref())
+                .and_then(|p| p.model.as_ref())
                 .map(|m| &m.usage);
             let actual = usage.and_then(|m| m.total);
             let components = usage.and_then(|m| m.input?.checked_add(m.output?));
@@ -628,7 +655,7 @@ impl Ledger {
                 a.remove(&mut state.subject, i, at, reason, None);
                 return Ok(((), true));
             }
-            let Ok((choice, meta)) = generated else {
+            let Ok(plan) = generated else {
                 a.remove(
                     &mut state.subject,
                     i,
@@ -652,12 +679,12 @@ impl Ledger {
             let addressed = a.topics[i].addressed;
             a.topics[i].pending = false;
             a.topics[i].claim = None;
-            let rest = choice == Choice::Rest;
-            let reply = matches!(choice, Choice::Reply(_));
+            let rest = plan.choice == Choice::Rest;
+            let reply = plan.choice.message().is_some();
             let bytes = serde_json::to_vec(&ctx)?.len();
             state
                 .subject
-                .record_choice(id, at, ctx, (choice, meta), bytes, Some(deadline));
+                .record_choice(id, at, ctx, plan, bytes, Some(deadline));
             if reply && !addressed {
                 let group = a.days.entry(day(at)).or_default().group(&topic.scope);
                 if group.unaddressed_replies >= a.limits.unaddressed_replies_per_group_per_day {

@@ -10,6 +10,12 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
+## 聊过的话，有迹可循
+
+教 Aster 一句群里的黑话，发一个常用表情，下次聊天时再问起。管理台把会话与学习目录放在一起。部署者和授权管理员可以查看条目、原消息与版本，群成员通过聊天适配器和 Aster 互动。
+
+![恒宇聊天管理台](assets/screens/console.png)
+
 ## 星空下的约定
 
 > 「星图在谁那里？」<br>
@@ -41,6 +47,6 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 
 **用自己的模型遇见 Aster。** 同一段群聊可以交给 OpenAI、DeepSeek、通义千问 Qwen、Google Gemini 或自托管的 OpenAI 兼容服务。每次选择都能查到具体模型和服务报告的用量。[选择模型服务](docs/guides/providers.zh-CN.md)
 
-默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。在线聊天和可选的 MaiBot 主体导入属于后续集成。
+默认回放在本机运行，使用合成事件、固定模型选择和模拟发送器。平台专用适配器和可选的 MaiBot 主体导入将单独验收。
 
 [文档](docs/README.md) · [源码](crates) · [反馈问题](https://github.com/KohakuKirisame/Aionema/issues)
