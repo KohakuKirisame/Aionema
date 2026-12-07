@@ -14,9 +14,9 @@
 >
 > 数字心智能否拥有属于自己的一生？它能否记忆与遗忘、喜爱与厌恶，并在一次次选择中成为它自己？
 
-Aionema is an independent Rust project with its own model of identity, events, and memory. Its workspace builds independently of MaiBot. Planned MaiBot support consists of an optional compatibility layer for selected messaging and plugin interfaces, plus a separate importer that reads exported profile and memory files.
+Aionema is an independent Rust project with its own model of identity, events, and memory.
 
-恒宇是独立的 Rust 数字生命研究平台，自行定义主体身份、事件、记忆和运行时。MaiBot 的接入范围限于可选的消息与插件接口兼容，以及从文件导入已有的人设和记忆。
+恒宇是独立的 Rust 数字生命研究平台，自行定义主体身份、事件、记忆和运行时。
 
 ## A promise under the stars · 星空下的约定
 
@@ -37,8 +37,8 @@ The workspace contains six buildable Rust library crates. The table describes th
 | [aionema-life](crates/aionema-life) | **Psyche · Ethos · Kosmos　心 · 格 · 宇**<br>Identity, feelings, values, relationships, and the subject’s model of its world. |
 | [aionema-memory](crates/aionema-memory) | **Mnemosyne · 忆**<br>Long-term memory, forgetting, and the evidence behind each revision. |
 | [aionema-runtime](crates/aionema-runtime) | **Chronos · 时**<br>Clocks, rest and resumption, cognitive scheduling, and permission to act. |
-| [aionema-gateway](crates/aionema-gateway) | **Hermes · 信**<br>Platform connections and delivery receipts, with optional adapters for MaiBot interfaces. |
-| [aionema-migration](crates/aionema-migration) | **Metempsychosis · 转生**<br>Optional file import, with source records and identity mapping for MaiBot profiles and memories. |
+| [aionema-gateway](crates/aionema-gateway) | **Hermes · 信**<br>Platform connections and delivery receipts. |
+| [aionema-migration](crates/aionema-migration) | **Metempsychosis · 转生**<br>Migrate agents from existing MaiBot installations. |
 | [aionema-research](crates/aionema-research) | **Noesis · 思**<br>Offline replay, checkpoint branches, and controlled studies of choice. |
 
 ## Build · 本地构建
