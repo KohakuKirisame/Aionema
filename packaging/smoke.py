@@ -2,6 +2,7 @@
 
 import argparse
 import http.cookiejar
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,10 @@ def stop(process):
 
 
 def native(package):
+    sidecar = package.with_name(package.name + ".sha256")
+    expected, filename = sidecar.read_text().strip().split("  ", 1)
+    with package.open("rb") as stream:
+        assert filename == package.name and hashlib.file_digest(stream, "sha256").hexdigest() == expected
     with tempfile.TemporaryDirectory(prefix="Aionema release smoke ") as tmp:
         tmp = Path(tmp)
         extracted = tmp / "package with spaces"
@@ -109,14 +114,17 @@ def native(package):
         launchers = [f for f in folder.iterdir() if f.name.startswith("Start Aionema.")]
         assert len(launchers) == 1
         assert "GNU AFFERO GENERAL PUBLIC LICENSE" in (folder / "LICENSE").read_text()
-        assert "Corresponding source" in (folder / "SOURCE.txt").read_text()
+        source_info = (folder / "SOURCE.txt").read_text().splitlines()
+        source_revision = next(line.split(": ", 1)[1] for line in source_info if line.startswith("Revision: "))
+        assert any(line.startswith("Corresponding source") for line in source_info)
         assert (folder / "THIRD-PARTY-NOTICES.txt").stat().st_size > 10000
         exe = folder / ("aionema.exe" if os.name == "nt" else "aionema")
         port = free_port()
         env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")
         env.pop("AIONEMA_ADMIN_TOKEN", None)
         launcher = ["cmd.exe", "/d", "/c", launchers[0].name] if os.name == "nt" else [str(launchers[0])]
-        assert subprocess.run([exe, "--version"], env=env, check=True, capture_output=True).stdout.startswith(b"Aionema ")
+        binary_version = subprocess.run([exe, "--version"], env=env, check=True, capture_output=True, text=True).stdout.strip()
+        assert binary_version == f"{source_info[0]} ({source_revision})", binary_version
         identity = token = None
         for first in (True, False):
             log = tmp / ("first.log" if first else "restart.log")

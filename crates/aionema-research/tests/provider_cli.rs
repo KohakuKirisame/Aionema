@@ -71,6 +71,8 @@ impl Service {
                         Err(err) => panic!("missing HTTP request: {err}"),
                     }
                 };
+                // Some platforms inherit the listener's nonblocking flag on accept.
+                stream.set_nonblocking(false).unwrap();
                 requests.push(request(&stream));
                 thread::sleep(delay);
                 // The timeout fixture deliberately closes its client connection early.
