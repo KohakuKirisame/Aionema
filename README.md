@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.7 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.8 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.7) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -40,6 +40,8 @@ Change a phrase, a sticker or a memory on a checkpoint branch and inspect the ne
 **换模型，延续对话。** 选一条承诺或一句黑话，让两个模型在同一检查点回答，再为当前会话选用其中一个。回到先前的模型，刚刚发生的聊天也保留在 Aster 的经历里。[模型切换指南](docs/guides/providers.zh-CN.md#switch-model)
 
 **Keep the conversation when the model changes.** Compare two services on the same promise or expression, then choose which one answers the room. Restoring an earlier binding preserves the messages Aster has received and sent. [Compare and switch](docs/guides/providers.en.md#switch-model)
+
+**可以学会，也可以少用。** 表达、黑话和表情在每个会话分别控制自动学习与目录推荐。Aster 仍能理解刚刚听到的原话。Each room can learn expressions, slang and stickers independently of what the catalog recommends for replies. [中文说明](docs/guides/chat.zh-CN.md#catalog-settings) · [Room learning settings](docs/guides/chat.en.md#catalog-settings)
 
 **从旧档找到一句话的来历。** 将 MaiBot 旧档里的黑话映射到会话，预览后写入。再问 Aster 这句话的意思，点击「查看回答依据」即可追溯来源。[旧档导入](docs/guides/import.zh-CN.md)
 

@@ -8,6 +8,7 @@ pub mod chat;
 mod delivery;
 pub mod editor;
 pub mod governance;
+pub mod learning;
 pub mod reflection;
 pub mod reflection_rules;
 pub mod social;
@@ -110,6 +111,25 @@ impl Snapshot {
     }
     pub fn event(&self, id: &str) -> Option<&Event> {
         self.subject.event(id)
+    }
+
+    fn cancel_room_outbox(&mut self, scope: &aionema_life::Scope, at: i64) {
+        let pending: Vec<_> = self
+            .subject
+            .outbox
+            .iter()
+            .filter(|(_, queued)| queued.action.scope == *scope)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in pending {
+            if let Some(q) = self.subject.outbox.remove(&id) {
+                self.subject
+                    .log(at, &id, crate::Stage::Cancelled, q.evidence);
+            }
+            if let Some(a) = &mut self.attention {
+                a.claimed_for_delivery(&id);
+            }
+        }
     }
 
     fn active(&self) -> Result<()> {
@@ -509,12 +529,13 @@ impl Ledger {
         clock: &impl Clock,
         model: &mut impl Model,
     ) -> Result<()> {
-        let mut base = self.snapshot()?;
+        let base = self.snapshot()?;
         if base.attention.is_some() {
             return self.decide_scheduled(id, expected, clock, model);
         }
         base.active()?;
-        base.check_time(clock.now())?;
+        let started = clock.now();
+        base.check_time(started)?;
         if !base.subject.pending.contains(id) {
             return Ok(());
         }
@@ -522,22 +543,51 @@ impl Ledger {
         if expected.is_some_and(|n| n != base.subject.model_version(&scope)) {
             return Err(StoreError::Stale);
         }
-        editor::writable(&self.connection, &scope, clock.now())?;
-        base.subject.decide(id, clock, model)?;
-        self.change(clock, "decision", |tx, state, at| {
+        editor::writable(&self.connection, &scope, started)?;
+        let turn = base.subject.prepare_turn(id, started, model)?;
+        let accepted = self.change(clock, "decision", |tx, state, at| {
+            if at < started {
+                return Err(Error::Clock.into());
+            }
+            if state.subject.learning_version(&scope) != base.subject.learning_version(&scope) {
+                // Inference already happened. Retain its meter without accepting any output.
+                let metered = turn
+                    .and_then(|p| p.decision.model)
+                    .filter(|_| state.event(id).is_some_and(|e| e.scope == scope));
+                let changed = metered.is_some();
+                if let Some(call) = metered {
+                    state.subject.log(
+                        at,
+                        id,
+                        crate::Stage::DiscardedModelCall(Box::new(call)),
+                        vec![id.into()],
+                    );
+                }
+                return Ok((false, changed));
+            }
             editor::writable(tx, &scope, at)?;
             state.active()?;
             if state.revision != base.revision {
-                return Err(StoreError::Stale);
-            }
-            base.subject.check_time(at)?;
-            if let Some(queued) = base.subject.outbox.get(id) {
-                if let Some((stage, evidence)) = base.subject.block_delivery(queued, at) {
-                    base.subject.outbox.remove(id);
-                    base.subject.log(at, id, stage, evidence);
+                // Commit onto the live subject only when every intervening revision is an
+                // independent room's catalog preference. Other concurrent edits retain the
+                // original optimistic concurrency boundary.
+                let other_change: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM journal WHERE revision>?1 AND operation<>?2)",
+                    params![base.revision, learning::OPERATION],
+                    |r| r.get(0),
+                )?;
+                if other_change {
+                    return Err(StoreError::Stale);
                 }
             }
-            state.subject = base.subject;
+            state.subject.check_time(at)?;
+            state.subject.finish_turn(id, at, turn)?;
+            if let Some(queued) = state.subject.outbox.get(id) {
+                if let Some((stage, evidence)) = state.subject.block_delivery(queued, at) {
+                    state.subject.outbox.remove(id);
+                    state.subject.log(at, id, stage, evidence);
+                }
+            }
             if state.trace().last().is_some_and(|t| {
                 matches!(
                     t.stage,
@@ -549,7 +599,11 @@ impl Ledger {
             }) {
                 Self::move_life(tx, state, Lifecycle::Resting, at)?;
             }
-            Ok(((), true))
-        })
+            Ok((true, true))
+        })?;
+        if !accepted {
+            return Err(StoreError::Stale);
+        }
+        Ok(())
     }
 }

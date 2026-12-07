@@ -1,0 +1,518 @@
+use super::*;
+use crate::store::attention::{Limits, Policy};
+use crate::{
+    Choice, Context, DecisionPlan, Hint, LearnedKind as Kind, ModelCall, Stage, TokenQuote,
+    TokenUsage,
+};
+use aionema_life::{Audience, Grant};
+use editor::EditorIdentity;
+use std::io::Cursor;
+
+const NOW: Timestamp = Timestamp(10);
+
+fn room(audience: Audience) -> Scope {
+    Scope {
+        platform: "synthetic".into(),
+        account: "test".into(),
+        audience,
+        conversation: "same-name".into(),
+        topic: None,
+    }
+}
+fn operator() -> EditorIdentity {
+    EditorIdentity {
+        operator: "owner".into(),
+        login: "fixture-session".into(),
+        expected_branch: None,
+    }
+}
+fn open(path: &Path) -> Ledger {
+    let grants = [Audience::Group, Audience::Direct]
+        .map(|a| Grant {
+            scope: room(a),
+            can_send: true,
+        })
+        .to_vec();
+    let mut ledger = Ledger::create(
+        path,
+        BirthProfile {
+            name: "Subject".into(),
+            source: "synthetic/control".into(),
+            grants,
+        },
+        &NOW,
+        Gate::Relevant,
+    )
+    .unwrap();
+    ledger.transition(Lifecycle::Active, &NOW).unwrap();
+    ledger
+}
+fn chat(ledger: &mut Ledger, scope: &Scope, id: &str, text: &str, attachment: Option<Vec<u8>>) {
+    ledger
+        .receive_chat(
+            chat::ChatInput {
+                platform_fingerprint: None,
+                platform_media: None,
+                reply_to: None,
+                id: id.into(),
+                scope: scope.clone(),
+                speaker: "guest".into(),
+                display: "Guest".into(),
+                text: text.into(),
+                addressed: true,
+                platform_time: None,
+                attachment,
+            },
+            &NOW,
+        )
+        .unwrap();
+}
+fn picture() -> Vec<u8> {
+    let mut data = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(1, 1)
+        .write_to(&mut data, image::ImageFormat::Png)
+        .unwrap();
+    data.into_inner()
+}
+fn update(
+    db: &mut Ledger,
+    scope: &Scope,
+    change: impl FnOnce(&mut LearningSettings),
+) -> RoomLearningSettings {
+    let mut old = db.snapshot().unwrap().learning_settings(scope).unwrap();
+    change(&mut old.settings);
+    db.set_learning_settings(&operator(), scope, old.version, old.settings, &NOW)
+        .unwrap()
+}
+fn hint(kind: Kind, label: &str) -> Hint {
+    Hint {
+        kind,
+        label: label.into(),
+        quote: label.into(),
+        detail: format!("model candidate for {label}"),
+    }
+}
+struct Planner<F>(F);
+impl<F: FnMut(&Context) -> DecisionPlan> Model for Planner<F> {
+    fn token_quote(&self, _: &Context) -> std::result::Result<TokenQuote, String> {
+        Ok(TokenQuote {
+            input: 6,
+            max_output: 4,
+        })
+    }
+    fn decide(&mut self, c: &Context) -> std::result::Result<Choice, String> {
+        Ok((self.0)(c).choice)
+    }
+    fn plan(&mut self, c: &Context) -> std::result::Result<DecisionPlan, String> {
+        Ok((self.0)(c))
+    }
+}
+fn decision(choice: Choice, learning: Vec<Hint>) -> DecisionPlan {
+    DecisionPlan {
+        choice,
+        learning,
+        knowledge: None,
+        model: None,
+    }
+}
+fn plan(db: &mut Ledger, id: &str, func: impl FnMut(&Context) -> DecisionPlan) -> Result<()> {
+    db.decide(id, &NOW, &mut Planner(func))
+}
+
+#[test]
+fn hiding_catalogs_preserves_history_and_research_while_fencing_sticker_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("life");
+    let mut db = open(&path);
+    let sc = room(Audience::Group);
+    let private = room(Audience::Direct);
+    chat(&mut db, &sc, "j", "Skyglass means violet tide.", None);
+    chat(&mut db, &sc, "e", "My catchphrase is moonstep", None);
+    chat(&mut db, &sc, "s", "comet", Some(picture()));
+    let initial = db.checkpoint().unwrap();
+    let serialized = serde_json::to_string(&initial).unwrap();
+    assert!(
+        !["room_settings", "learning_version", "disabled_learning"]
+            .iter()
+            .any(|key| serialized.contains(key))
+    );
+    let before = initial.catalog(&sc);
+    let jargon = before.iter().find(|v| v.kind == Kind::Jargon).unwrap();
+    let sticker = before
+        .iter()
+        .find_map(|v| v.media.as_ref())
+        .unwrap()
+        .clone();
+    assert!(db.chat_media(&sc, &sticker.digest).unwrap().is_some());
+    db.queue_reflection(
+        &sc,
+        reflection::Spec {
+            id: "jargon-extract".into(),
+            kind: reflection::Kind::Consolidation,
+            objects: vec![jargon.id.clone()],
+            topic: "Skyglass".into(),
+            max_passages: 1,
+            expires_at: 100,
+        },
+        &NOW,
+    )
+    .unwrap();
+    db.run_reflection(
+        &sc,
+        "jargon-extract",
+        &NOW,
+        &mut reflection_rules::RuleReflector::Prioritized,
+    )
+    .unwrap();
+    assert!(
+        !db.snapshot()
+            .unwrap()
+            .consolidated(&sc, "Skyglass")
+            .is_empty()
+    );
+    let saved = update(&mut db, &sc, |p| {
+        p.jargon.use_catalog = false;
+        p.sticker.use_catalog = false
+    });
+    assert_eq!(saved.version, 1);
+    assert_eq!(saved.operator.as_deref(), Some("owner"));
+    assert_eq!(saved.updated_at, Some(10));
+    assert!(
+        db.set_learning_settings(&operator(), &sc, 0, saved.settings, &NOW)
+            .is_err()
+    );
+    assert_eq!(
+        db.set_learning_settings(&operator(), &sc, 1, saved.settings, &NOW)
+            .unwrap(),
+        saved
+    );
+    drop(db);
+    let mut db = Ledger::open(&path).unwrap();
+    let state = db.snapshot().unwrap();
+    assert_eq!(state.birth().life_id, initial.birth().life_id);
+    assert_eq!(state.learning_settings(&sc).unwrap(), saved);
+    assert_eq!(
+        state.learning_settings(&private).unwrap().settings,
+        LearningSettings::default()
+    );
+    assert_eq!(state.learning_settings(&private).unwrap().version, 0);
+    assert_eq!(
+        db.load_checkpoint(initial.revision())
+            .unwrap()
+            .unwrap()
+            .learning_settings(&sc)
+            .unwrap()
+            .version,
+        0
+    );
+    assert_eq!(state.catalog(&sc), before);
+    assert!(state.consolidated(&sc, "Skyglass").is_empty());
+    assert!(
+        !db.reflection_extracts(&sc, "jargon-extract")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        state
+            .binding_evidence(&sc)
+            .unwrap()
+            .iter()
+            .any(|k| k.label == "Skyglass")
+    );
+    chat(
+        &mut db,
+        &sc,
+        "prompt",
+        "What does Skyglass mean? Use moonstep and a comet sticker.",
+        None,
+    );
+    let bad_choice = plan(&mut db, "prompt", |ctx| {
+        let chat = ctx.chat.as_ref().unwrap();
+        assert!(
+            chat.history
+                .iter()
+                .any(|m| m.text == "Skyglass means violet tide.")
+        );
+        assert!(
+            chat.history
+                .iter()
+                .any(|m| m.media.as_ref() == Some(&sticker))
+        );
+        assert!(chat.learned.iter().any(|v| v.kind == Kind::Expression));
+        assert!(
+            chat.learned
+                .iter()
+                .all(|v| !matches!(v.kind, Kind::Jargon | Kind::Sticker))
+        );
+        assert!(ctx.consolidated.is_empty());
+        decision(
+            Choice::Sticker {
+                digest: sticker.digest.clone(),
+                text: "try".into(),
+            },
+            vec![],
+        )
+    });
+    assert!(bad_choice.is_err());
+    plan(&mut db, "prompt", |_| decision(Choice::Silence, vec![])).unwrap();
+    assert!(db.snapshot().unwrap().queued_action("prompt").is_none());
+    db.enable_editor(&operator(), &sc, "research", 600, &NOW)
+        .unwrap();
+    assert!(
+        db.editor_catalog(&operator(), &sc, &NOW)
+            .unwrap()
+            .iter()
+            .any(|v| v.id == jargon.id)
+    );
+    assert!(
+        db.set_learning_settings(&operator(), &sc, 1, LearningSettings::default(), &NOW)
+            .is_err()
+    );
+    db.disable_editor(&operator(), Some(&sc)).unwrap();
+    update(&mut db, &sc, |p| {
+        p.jargon.use_catalog = true;
+        p.sticker.use_catalog = true
+    });
+    assert!(
+        !db.snapshot()
+            .unwrap()
+            .consolidated(&sc, "Skyglass")
+            .is_empty()
+    );
+}
+
+#[test]
+fn capture_and_model_hints_honor_each_category_at_observation_and_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("life"));
+    let sc = room(Audience::Group);
+    update(&mut db, &sc, |p| {
+        p.expression.learn = false;
+        p.sticker.learn = false;
+    });
+    chat(
+        &mut db,
+        &sc,
+        "j",
+        "Northbell means rainy day.",
+        Some(picture()),
+    );
+    chat(&mut db, &sc, "p1", "My catchphrase is previousflare", None);
+    chat(&mut db, &sc, "repeat-off", "new repeat", None);
+    chat(&mut db, &sc, "late", "LatePhrase and LateJargon?", None);
+    let s = db.snapshot().unwrap();
+    assert_eq!(
+        s.catalog(&sc).iter().map(|v| v.kind).collect::<Vec<_>>(),
+        [Kind::Jargon]
+    );
+    update(&mut db, &sc, |p| {
+        p.jargon.learn = false;
+        p.expression.learn = true;
+        p.sticker.learn = true;
+    });
+    plan(&mut db, "late", |_| {
+        decision(
+            Choice::Silence,
+            vec![
+                hint(Kind::Expression, "LatePhrase"),
+                hint(Kind::Jargon, "LateJargon"),
+            ],
+        )
+    })
+    .unwrap();
+    chat(&mut db, &sc, "j2", "Oldbell means a new definition.", None);
+    chat(&mut db, &sc, "repeat-one", "new repeat", None);
+    assert!(
+        !db.snapshot()
+            .unwrap()
+            .catalog(&sc)
+            .iter()
+            .any(|v| v.kind == Kind::Expression)
+    );
+    chat(&mut db, &sc, "repeat-two", "new repeat", None);
+    chat(&mut db, &sc, "new-sticker", "new badge", Some(picture()));
+    chat(
+        &mut db,
+        &sc,
+        "hint",
+        "CurrentPhrase and CurrentJargon?",
+        None,
+    );
+    plan(&mut db, "hint", |_| {
+        decision(
+            Choice::Silence,
+            vec![
+                hint(Kind::Expression, "CurrentPhrase"),
+                hint(Kind::Jargon, "CurrentJargon"),
+            ],
+        )
+    })
+    .unwrap();
+    let items = db.snapshot().unwrap().catalog(&sc);
+    assert!(
+        items
+            .iter()
+            .any(|v| v.kind == Kind::Sticker && v.evidence == ["new-sticker"])
+    );
+    assert!(items.iter().any(|v| v.label == "CurrentPhrase"));
+    assert!(
+        items
+            .iter()
+            .any(|v| v.label == "new repeat" && v.evidence == ["repeat-one", "repeat-two"])
+    );
+    assert!(items.iter().any(|v| v.label == "Northbell"));
+    assert!(items.iter().all(|v| {
+        ![
+            "Oldbell",
+            "LatePhrase",
+            "LateJargon",
+            "CurrentJargon",
+            "previousflare",
+        ]
+        .contains(&v.label.as_str())
+    }));
+    // Input captured with one switch disabled can still yield another authorized category.
+    chat(&mut db, &sc, "personal", "I like stargazing.", None);
+    assert!(
+        db.snapshot()
+            .unwrap()
+            .catalog(&sc)
+            .iter()
+            .any(|v| v.kind == Kind::Person)
+    );
+    let private = room(Audience::Direct);
+    chat(&mut db, &private, "private", "Oldbell means morning.", None);
+    assert!(
+        db.snapshot()
+            .unwrap()
+            .catalog(&private)
+            .iter()
+            .any(|v| v.label == "Oldbell")
+    );
+}
+
+fn enable_budget(db: &mut Ledger) {
+    db.configure_attention(
+        Policy::EveryBatch,
+        Limits {
+            retained_bytes: 100_000,
+            conversation_bytes: 80_000,
+            checkpoint_bytes: 250_000,
+            hot_bytes: 4096,
+            turn_tokens: 50,
+            online_tokens_per_day: 100,
+            calls_per_group_per_day: 5,
+            unaddressed_replies_per_group_per_day: 2,
+            background_jobs_per_day: 2,
+            background_tokens_per_day: 50,
+            batch_ms: 0,
+            window_ms: 50,
+        },
+        &NOW,
+    )
+    .unwrap();
+}
+fn meter() -> ModelCall {
+    ModelCall {
+        profile: "fixture".into(),
+        provider: "local".into(),
+        requested_model: "test".into(),
+        returned_model: None,
+        template: "test".into(),
+        max_output_tokens: 4,
+        temperature: None,
+        reasoning_effort: None,
+        usage: TokenUsage {
+            input: Some(6),
+            output: Some(2),
+            total: Some(8),
+            cached_input: None,
+        },
+    }
+}
+
+#[test]
+fn a_settings_race_preserves_usage_and_only_fences_the_changed_room() {
+    for budgeted in [false, true] {
+        for same_room in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("life");
+            let mut db = open(&path);
+            if budgeted {
+                enable_budget(&mut db);
+            }
+            let mut peer = Ledger::open(&path).unwrap();
+            let sc = room(Audience::Group);
+            let targeted = if same_room {
+                sc.clone()
+            } else {
+                room(Audience::Direct)
+            };
+            chat(&mut db, &sc, "race", "CandidateWord?", None);
+            let result = plan(&mut db, "race", |_| {
+                update(&mut peer, &targeted, |p| p.sticker.learn = false);
+                update(&mut peer, &targeted, |p| p.sticker.learn = true);
+                let mut out = decision(
+                    Choice::Reply("returned output".into()),
+                    vec![hint(Kind::Jargon, "CandidateWord")],
+                );
+                out.model = Some(meter());
+                out
+            });
+            let s = db.snapshot().unwrap();
+            assert_eq!(s.learning_settings(&targeted).unwrap().version, 2);
+            assert_eq!(s.queued_action("race").is_some(), !same_room);
+            assert_eq!(
+                s.catalog(&sc).iter().any(|v| v.label == "CandidateWord"),
+                !same_room
+            );
+            if budgeted {
+                result.unwrap();
+                assert_eq!(s.budget().unwrap().unwrap().days[&0].tokens, 8);
+            } else if same_room {
+                assert!(matches!(result, Err(StoreError::Stale)));
+                assert!(s.trace().iter().any(|t| t.event == "race"
+                    && matches!(&t.stage,Stage::DiscardedModelCall(m) if m.usage.total==Some(8))));
+            } else {
+                result.unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn changes_cancel_pending_sends_and_claimed_copies_in_the_exact_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = open(&dir.path().join("life"));
+    let group = room(Audience::Group);
+    let private = room(Audience::Direct);
+    for (s, id) in [(&group, "room-action"), (&private, "dm-action")] {
+        chat(&mut db, s, id, "hello?", None);
+        plan(&mut db, id, |_| {
+            decision(Choice::Reply("synthetic".into()), vec![])
+        })
+        .unwrap();
+    }
+    let old = db.snapshot().unwrap();
+    let claimed = old.subject.outbox["room-action"].clone();
+    let json = serde_json::to_string(&old).unwrap();
+    assert!(!json.contains("learning_version"));
+    assert_eq!(Ledger::decode(&json).unwrap(), old);
+    update(&mut db, &group, |p| p.expression.use_catalog = false);
+    update(&mut db, &group, |p| p.expression.use_catalog = true);
+    let live = db.snapshot().unwrap();
+    assert!(live.queued_action("room-action").is_none());
+    assert!(live.queued_action("dm-action").is_some());
+    assert!(matches!(
+        live.subject.block_delivery(&claimed, 10),
+        Some((Stage::EvidenceChanged, _))
+    ));
+    db.disable_editor(&operator(), None).unwrap();
+    assert!(
+        db.set_learning_settings(&operator(), &group, 2, LearningSettings::default(), &NOW)
+            .is_err()
+    );
+    let mut foreign = group.clone();
+    foreign.topic = Some("unknown".into());
+    assert!(live.learning_settings(&foreign).is_err());
+}

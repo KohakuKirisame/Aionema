@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Instant;
 use uuid::Uuid;
 
-struct Endpoint {
+pub(super) struct Endpoint {
     url: String,
     calls: Arc<Mutex<Vec<Value>>>,
     hold: Arc<AtomicBool>,
@@ -17,6 +17,9 @@ struct Endpoint {
 }
 impl Endpoint {
     fn new(name: &'static str) -> Self {
+        Self::with_learning(name, vec![])
+    }
+    pub(super) fn with_learning(name: &'static str, learning: Vec<Value>) -> Self {
         let socket = TcpListener::bind("127.0.0.1:0").unwrap();
         socket.set_nonblocking(true).unwrap();
         let address = socket.local_addr().unwrap();
@@ -80,7 +83,7 @@ impl Endpoint {
                 let choice = if study {
                     json!({"choice":"alternative","text":format!("{name} shadow")})
                 } else {
-                    json!({"choice":"reply","text":format!("{name} live")})
+                    json!({"choice":"reply","text":format!("{name} live"),"learn":learning})
                 };
                 let reply=if reject.load(Ordering::Acquire) {json!({})}else if gemini{
                     json!({"modelVersion":format!("{name}-revision"),"candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":choice.to_string()}]}}],
@@ -106,7 +109,12 @@ impl Endpoint {
     fn count(&self) -> usize {
         self.calls.lock().unwrap().len()
     }
-    fn install(&self, h: &Host, name: &str) {
+    pub(super) fn last_chat_context(&self) -> Value {
+        let calls = self.calls.lock().unwrap();
+        let body = calls.last().expect("an ordinary chat request");
+        serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap()
+    }
+    pub(super) fn install(&self, h: &Host, name: &str) {
         self.install_protocol(h, name, "openai_compatible")
     }
     fn install_protocol(&self, h: &Host, name: &str, protocol: &str) {
@@ -168,7 +176,7 @@ fn prepare(h: &Host, r: &str, body: &Value) -> Value {
         .json()
         .unwrap()
 }
-fn activate_initial(h: &Host, r: &str, name: &str) {
+pub(super) fn activate_initial(h: &Host, r: &str, name: &str) {
     h.post(
         "/api/profiles/active",
         json!({"room":r,"name":name,"version":0}),

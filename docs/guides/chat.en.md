@@ -84,3 +84,20 @@ Use **查找** or Ctrl/Cmd K to find authorized rooms by name, platform or accou
 Filter the library by expressions, jargon, stickers, people or memories. An inherited entry includes its source identity and file fingerprint. [Review an archive](import.en.md)
 
 Messages from a legacy instance that lack receipt evidence appear in the administrator review queue (**学习目录 → 旧档核实**). A verified source becomes eligible for that room's replies. Withdrawing verification removes it from recall.
+
+<a id="catalog-settings"></a>
+
+## Learning settings for one room
+
+Open **会话设置** and check the audience, platform and account. Expressions, jargon and stickers each have a learning switch and a reply recommendation switch. Both default to enabled in new rooms and after an upgrade.
+
+| Desired behavior | Learn automatically | Recommend for replies |
+| --- | --- | --- |
+| Collect and suggest entries | On | On |
+| Suggest from the existing catalog | Off | On |
+| Collect new entries without suggestions | On | Off |
+| Pause automatic collection and catalog suggestions | Off | Off |
+
+For example, turn off jargon recommendations to stop supplying jargon catalog entries to ordinary replies in this room. Administrators can still inspect the entries. Authorized original messages remain in conversational context, so a model can understand a recently used word. Receipt verification, confidentiality, withdrawal and source scope still apply. Review the changes and save them for this room. Restoring built-in defaults also requires saving.
+
+![Room-scoped learning and catalog recommendations in Aionema](../../assets/screens/room-learning.png)

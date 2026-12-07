@@ -112,23 +112,7 @@ fn write(
     tx.execute("UPDATE research_sessions SET active=0 WHERE id IN (SELECT session FROM model_reviews WHERE scope=?1)",[scope])?;
     state.subject.bindings.retain(|b| b.scope != old.scope);
     state.subject.bindings.push(new.clone());
-    let pending: Vec<_> = state
-        .subject
-        .outbox
-        .iter()
-        .filter(|(_, queued)| queued.action.scope == old.scope)
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in pending {
-        if let Some(q) = state.subject.outbox.remove(&id) {
-            state
-                .subject
-                .log(at, &id, crate::Stage::Cancelled, q.evidence);
-        }
-        if let Some(a) = &mut state.attention {
-            a.claimed_for_delivery(&id);
-        }
-    }
+    state.cancel_room_outbox(&old.scope, at);
     Ok(new)
 }
 fn history(db: &Connection, scope: &Scope, limit: usize) -> Result<Vec<Change>> {

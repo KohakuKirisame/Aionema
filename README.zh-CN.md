@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.7 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.7) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.8 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -58,6 +58,8 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 ## 两个值夜的观察者
 
 南站把一个夜班用语告诉北站。下次有人问起，北站可以引用自己实际听到的那条消息。两位观察者各有账本、会话权限和每日预算。科研工具可以重放一个月的合成值班记录，逐次比较固定策略与学习策略使用了哪些证据。[复现实验](docs/guides/research.zh-CN.md#two-observers)
+
+**按会话决定怎么学、怎么用。** 想让 Aster 记下本群的黑话，又不希望它主动套用？在会话设置中保留「自动学习」，关闭回复时的目录推荐。聊天中刚说过的原话仍可理解。[会话学习设置](docs/guides/chat.zh-CN.md#catalog-settings)
 
 ## 把旧档带进下一段对话
 

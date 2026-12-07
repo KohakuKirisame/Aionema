@@ -20,6 +20,7 @@ impl Subject {
 
     pub fn recall_extracts(&self, scope: &Scope, query: &str) -> Vec<Learned> {
         let query = query.to_lowercase();
+        let settings = self.library.settings(scope);
         let mut out = Vec::new();
         for row in self.extracts.iter().rev().filter(|v| v.scope == *scope) {
             if !row.sources.iter().all(|s| {
@@ -33,7 +34,9 @@ impl Subject {
                 .iter()
                 .filter_map(|id| self.reflection_source(scope, id))
             {
-                if query.contains(&item.label.to_lowercase()) {
+                if settings.category(item.kind).use_catalog
+                    && query.contains(&item.label.to_lowercase())
+                {
                     out.push(item);
                     if out.len() == 3 {
                         return out;
@@ -59,7 +62,10 @@ impl Subject {
             .trace
             .iter()
             .rev()
-            .filter(|t| t.stage == Stage::Observed)
+            .filter(|t| {
+                t.stage == Stage::Observed
+                    && !t.disabled_learning.contains(&LearnedKind::Expression)
+            })
             .filter_map(|t| self.events.get(&t.event))
             .find(|other| {
                 other.scope == e.scope
@@ -119,7 +125,14 @@ impl Subject {
             basis: Basis::Inference,
             at,
         };
-        for hint in hints.iter().take(4) {
+        let disabled = self
+            .trace
+            .iter()
+            .rev()
+            .find(|t| t.stage == Stage::Observed && t.event == e.id)
+            .map(|t| t.disabled_learning.as_slice())
+            .unwrap_or_default();
+        for hint in hints.iter().take(4).filter(|h| !disabled.contains(&h.kind)) {
             self.library.propose(&observation, hint);
         }
     }

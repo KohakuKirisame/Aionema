@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
   AIONEMA_BUILD_REVISION: ${{ github.sha }}
-  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.7/aionema-0.1.0-alpha.7-source.tar.gz
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.8/aionema-0.1.0-alpha.8-source.tar.gz
 
 jobs:
   native:

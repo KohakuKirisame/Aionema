@@ -141,6 +141,38 @@ class Console:
         assert len(revoked) == 1 and revoked[0]["version"] == 2
         assert marker not in json.dumps(self.call(path+"/catalog"))
 
+    def verify_learning_settings(self, state, seed):
+        name = "Release learning modes"
+        room = (self.call("/api/rooms", {"conversation": name}) if seed else
+                next(r for r in state["rooms"] if r["scope"]["conversation"] == name))
+        path = "/api/rooms/" + room["id"]
+        url = path + "/learning-settings"
+        route = self.call(url)
+        default = {kind: {"learn": True, "use": True} for kind in ("expression", "jargon", "sticker")}
+        if seed:
+            assert route["version"] == 0 and route["settings"] == default
+            learning_off = {**default, "jargon": {"learn": False, "use": True}}
+            stored = self.call(url, {"version": 0, "settings": learning_off})
+            assert stored["version"] == 1 and stored["settings"] == learning_off
+            try:
+                self.call(url, {"version": 0, "settings": default})
+            except urllib.error.HTTPError as error:
+                assert error.code == 409
+            else:
+                raise RuntimeError("Stale settings unexpectedly replaced the current version")
+            self.call(path+"/messages", {"id":"settings-learn-off","text":"winterbell means a morning shift"})
+            assert not any(i["kind"] == "jargon" and i["label"] == "winterbell"
+                           for i in self.call(path+"/catalog")["items"])
+            assert "winterbell means a morning shift" in str(self.call(path+"/messages"))
+            recommendation_off = {**default, "jargon": {"learn": True, "use": False}}
+            stored = self.call(url, {"version": 1, "settings": recommendation_off})
+            assert stored["version"] == 2 and stored["settings"] == recommendation_off
+            self.call(path+"/messages", {"id":"settings-use-off","text":"sunmark means the noon shift"})
+        current = self.call(url)
+        assert current["settings"]["jargon"] == {"learn": True, "use": False} and current["version"] == 2
+        assert any(i["kind"] == "jargon" and i["label"] == "sunmark" for i in self.call(path+"/catalog")["items"])
+        assert self.call("/api/rooms/"+state["rooms"][0]["id"]+"/learning-settings")["settings"] == default
+
     def ready(self):
         for _ in range(120):
             try:
@@ -173,6 +205,7 @@ class Console:
             self.verify_binding(room)
         self.verify_import(state, seed)
         self.verify_pending_messages(state, seed)
+        self.verify_learning_settings(state, seed)
         return state["life"]
 
 

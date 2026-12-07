@@ -41,6 +41,7 @@
 !/crates/aionema-gateway/web/app.css
 !/crates/aionema-gateway/web/app.js
 !/crates/aionema-gateway/web/archive-review.js
+!/crates/aionema-gateway/web/learning-settings.js
 !/crates/aionema-gateway/tests/
 !/crates/aionema-gateway/tests/console.rs
 !/docs/guides/adapter.en.md
@@ -92,3 +93,8 @@
 !/crates/aionema-gateway/tests/archives/mod.rs
 
 !/assets/screens/receipt-review.png
+
+!/crates/aionema-gateway/tests/learning_settings/
+!/crates/aionema-gateway/tests/learning_settings/mod.rs
+
+!/assets/screens/room-learning.png

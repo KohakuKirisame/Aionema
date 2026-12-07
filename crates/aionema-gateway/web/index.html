@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/app.js"></script>
     <script defer src="/archive-review.js"></script>
+    <script defer src="/learning-settings.js"></script>
   </head>
   <body>
     <a class="skip" id="skip" href="#token">跳到登录表单</a>
@@ -127,7 +128,10 @@
               <span class="sub" id="room-platform"></span>
               <h1 id="room-title">会话</h1>
             </div>
-            <button id="model-shortcut" class="pill"></button>
+            <div class="rowhead chat-actions">
+              <button id="chat-learning-settings" type="button" hidden>会话设置</button>
+              <button id="model-shortcut" class="pill"></button>
+            </div>
           </div>
           <div class="chat-grid">
             <div class="conversation">
@@ -189,9 +193,10 @@
           <div class="section-head">
             <div>
               <span class="sub" id="library-room"></span>
-              <h1 id="library-title">学习目录</h1>
+              <h1 id="library-title" tabindex="-1">学习目录</h1>
             </div>
             <div class="rowhead">
+              <button id="library-learning-settings" type="button" hidden>会话设置</button>
               <button id="intake-open" type="button">从文件导入</button>
               <button id="archive-review-open" type="button">旧档核实</button>
               <button id="social-open" type="button">知识与关系</button>
@@ -278,6 +283,38 @@
       <h2 id="sources-title">这条回答的依据</h2>
       <p id="sources-scope" class="meta"></p>
       <div id="sources-list"></div>
+    </dialog>
+    <dialog id="learning-settings-dialog" aria-labelledby="learning-settings-title">
+      <form method="dialog" class="dialog-close">
+        <button aria-label="关闭会话设置">×</button>
+      </form>
+      <h2 id="learning-settings-title" tabindex="-1">会话设置</h2>
+      <p class="meta learning-scope" id="learning-settings-scope"></p>
+      <p id="learning-settings-status" class="meta learning-status" role="status" tabindex="-1"></p>
+      <button id="learning-settings-reload" type="button" hidden>重新读取设置</button>
+      <form id="learning-settings-form" hidden>
+        <div class="learning-policy-heading">
+          <h3>学习与推荐</h3>
+          <p id="learning-settings-version" class="meta"></p>
+        </div>
+        <p class="meta">
+          自动学习从本会话的新消息中提取目录条目。回复时推荐决定已有条目是否进入回复的候选资料。
+        </p>
+        <div id="learning-settings-rows" class="learning-policy"></div>
+        <p class="meta learning-boundaries">
+          关闭后，已有资料仍保留在学习目录。关闭黑话推荐后，主体仍能理解当前获准的聊天原文。
+          跨会话知识共通、研究分支和旧档核实沿用各自的权限。
+        </p>
+        <section id="learning-settings-impact" class="learning-impact" aria-labelledby="learning-settings-impact-title" hidden>
+          <h3 id="learning-settings-impact-title">待保存的变更</h3>
+          <ul id="learning-settings-diff"></ul>
+        </section>
+        <div class="learning-actions">
+          <button id="learning-settings-library" type="button">查看学习目录</button>
+          <button id="learning-settings-default" type="button">恢复内置默认</button>
+          <button id="learning-settings-save" class="primary" type="submit" disabled>保存设置</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="archive-review-dialog" aria-labelledby="archive-review-title">
       <form method="dialog" class="dialog-close">

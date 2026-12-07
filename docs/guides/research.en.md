@@ -148,3 +148,7 @@ To compare services on selected, authorized material from an actual room, use it
 For an intake study, record the file SHA-256, source namespace, destination LifeId, room mapping and review receipt. Count inherited entries separately from observed messages and distinguish transcripts, semantic summaries and profile claims. [Offline review and import](import.en.md)
 
 For a raw instance import, report established receipt evidence, pending reviews, verified records, revoked attestations and erasures separately. An attestation revision is distinct from a platform timestamp. Rebuild dependent study comparisons after evidence changes.
+
+## Compare catalog recommendations and original context
+
+For an experiment on jargon recommendations, record the LifeId, exact scope, settings version and actual model input. Inspect the entries in `chat.learned` separately from authorized text in `chat.history` or the referenced message. A model may still understand a recently used word directly from the conversation. To study removal of an experience, use an authorized checkpoint intervention and inspect the affected evidence. [Room learning settings](chat.en.md#catalog-settings)

@@ -13,6 +13,50 @@ pub enum Kind {
     Memory,
 }
 
+/// Independent controls for automatic catalog writing and ordinary reply recommendations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CategorySettings {
+    pub learn: bool,
+    #[serde(rename = "use")]
+    pub use_catalog: bool,
+}
+impl Default for CategorySettings {
+    fn default() -> Self {
+        Self {
+            learn: true,
+            use_catalog: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LearningSettings {
+    pub expression: CategorySettings,
+    pub jargon: CategorySettings,
+    pub sticker: CategorySettings,
+}
+impl LearningSettings {
+    pub fn category(self, kind: Kind) -> CategorySettings {
+        match kind {
+            Kind::Expression => self.expression,
+            Kind::Jargon => self.jargon,
+            Kind::Sticker => self.sticker,
+            Kind::Person | Kind::Memory => CategorySettings::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RoomLearningSettings {
+    pub scope: Scope,
+    pub version: i64,
+    pub settings: LearningSettings,
+    pub operator: Option<String>,
+    pub updated_at: Option<i64>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MediaRef {
     pub digest: String,
@@ -71,9 +115,25 @@ pub struct Observation<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Library {
     versions: Vec<Learned>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    room_settings: Vec<RoomLearningSettings>,
 }
 
 impl Library {
+    pub fn room_settings(&self, scope: &Scope) -> Option<&RoomLearningSettings> {
+        self.room_settings.iter().find(|row| row.scope == *scope)
+    }
+    pub fn settings(&self, scope: &Scope) -> LearningSettings {
+        self.room_settings(scope)
+            .map(|row| row.settings)
+            .unwrap_or_default()
+    }
+    /// Install a change after the state owner checks authorization and the room version.
+    pub fn set_room_settings(&mut self, row: RoomLearningSettings) {
+        self.room_settings.retain(|old| old.scope != row.scope);
+        self.room_settings.push(row);
+    }
+
     pub fn inherit(&mut self, item: Learned) -> Result<(), &'static str> {
         if item.version != 1
             || item.basis != Basis::Inherited
@@ -173,7 +233,8 @@ impl Library {
     ) {
         let label = label.trim();
         let detail = detail.trim();
-        if label.is_empty()
+        if !self.settings(obs.scope).category(kind).learn
+            || label.is_empty()
             || detail.is_empty()
             || label.chars().count() > 128
             || detail.chars().count() > 512
@@ -388,7 +449,8 @@ impl Library {
             0
         };
         let mut known = self.all(scope);
-        known.retain(|v| matches(v) > 0);
+        let settings = self.settings(scope);
+        known.retain(|v| settings.category(v.kind).use_catalog && matches(v) > 0);
         known.sort_by_key(|v| {
             (
                 std::cmp::Reverse(matches(v)),

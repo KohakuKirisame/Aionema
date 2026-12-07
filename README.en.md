@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.7** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.7) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.8** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -64,6 +64,8 @@ The south observer passes a watchword to the north observer. Later, the other ob
 **Chat companion guide** — Meet Aster in the synthetic group and give its memories a database you can open again. [Start with the conversation](docs/guides/chat.en.md)
 
 **Research guide** — Replay the same events under both policies. Check which evidence entered the model, how many calls each policy made and which replies were delivered. [Reproduce the star-chart study](docs/guides/research.en.md)
+
+**Choose how a room learns and recalls.** Aster can keep learning a group's slang while the reply model stops receiving suggestions from the jargon catalog. The original conversation still supplies its authorized context. [Room learning settings](docs/guides/chat.en.md#catalog-settings)
 
 **Bring an old phrase into the next conversation.** Select an expression from a MaiBot archive, review the destination and import it. Ask Aster what the phrase means and open the sources beside its reply. Ctrl/Cmd K finds authorized rooms and material from the current conversation. [Review an archive](docs/guides/import.en.md)
 

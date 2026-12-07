@@ -296,30 +296,15 @@ impl Ledger {
             reason,
         } = change;
         let reason = reason.trim();
-        if reason.is_empty()
-            || reason.chars().count() > 512
-            || who.operator.trim().is_empty()
-            || who.login.is_empty()
-            || who.expected_branch.is_some()
-        {
-            return Err(bad(
-                "a daily operator login and bounded reason are required",
-            ));
+        if reason.is_empty() || reason.chars().count() > 512 {
+            return Err(bad("a bounded review reason is required"));
         }
         let revoking = action == ReviewAction::Revoke;
         self.transact(clock, "review_archive_entry", revoking, |tx, state, at| {
             if state.subject.grant(scope).is_none() {
                 return Err(Error::Scope.into());
             }
-            let revoked: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM revoked_editor_logins WHERE login=?1 AND until>unixepoch())",
-                [&who.login], |r| r.get(0),
-            )?;
-            if revoked {
-                return Err(bad("the operator login is revoked"));
-            }
-            editor::writable(tx, scope, at)?;
-            editor::importable(tx, state, who, scope, at)?;
+            editor::daily_operator(tx,state,who,scope,at)?;
 
             let mut candidate = detail(tx, scope, event)?.ok_or(bad("unknown archive entry in this scope"))?;
             if candidate.review.version != expected_version {

@@ -340,6 +340,10 @@ select {
   gap: 12px;
   margin: 0 0 24px;
 }
+.chat-actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
 .sub {
   display: block;
   font:
@@ -1296,8 +1300,18 @@ dialog::backdrop {
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
-#intake-title:focus {
-  outline: none;
+#intake-title,
+#archive-review-title,
+#learning-settings-title {
+  width: fit-content;
+}
+#intake-title:focus-visible,
+#archive-review-title:focus-visible,
+#learning-settings-title:focus-visible,
+#learning-settings-status:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+  border-radius: 2px;
 }
 #intake-result details[open] {
   background: var(--paper);
@@ -1320,8 +1334,153 @@ dialog::backdrop {
   width: min(660px, calc(100vw - 24px));
   max-height: 88svh;
 }
-#archive-review-title:focus {
-  outline: none;
+#learning-settings-dialog {
+  width: min(660px, calc(100vw - 24px));
+  max-height: 90svh;
+}
+#learning-settings-dialog .dialog-close button,
+#chat-learning-settings,
+#library-learning-settings {
+  min-height: 44px;
+}
+.learning-scope {
+  overflow-wrap: anywhere;
+}
+.learning-status:empty {
+  display: none;
+}
+.learning-policy-heading h3,
+.learning-impact h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.learning-policy-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  margin-top: 20px;
+}
+.learning-policy {
+  margin-top: 12px;
+  border-block: 1px solid var(--line);
+}
+.learning-policy-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 1fr) repeat(2, minmax(132px, 1.4fr));
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 0;
+}
+.learning-policy-row + .learning-policy-row {
+  border-top: 1px solid var(--line);
+}
+.learning-switch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+  border-radius: 6px;
+  font-size: 14px;
+}
+.learning-switch:focus-within {
+  outline: 3px solid var(--action);
+  outline-offset: 2px;
+}
+.learning-switch:has(input:disabled) {
+  cursor: default;
+  opacity: 0.62;
+}
+.learning-track {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 34px;
+  height: 20px;
+  padding: 2px;
+  border: 1px solid #87999b;
+  border-radius: 12px;
+  background: white;
+}
+.learning-track::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #647d7e;
+}
+.learning-switch input:checked + .learning-track {
+  justify-content: flex-end;
+  background: var(--action);
+  border-color: var(--action);
+}
+.learning-switch input:checked + .learning-track::before {
+  background: white;
+}
+.learning-boundaries {
+  margin: 12px 0;
+}
+.learning-impact {
+  padding: 10px 12px;
+  border-left: 3px solid var(--action);
+  background: var(--paper);
+}
+.learning-impact ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 14px;
+  margin: 5px 0 0;
+  padding-inline-start: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.learning-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.learning-actions button,
+#learning-settings-reload {
+  min-height: 44px;
+}
+.learning-actions button:disabled {
+  cursor: default;
+}
+@media (max-width: 570px) {
+  #chat .section-head {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .chat-actions {
+    justify-content: flex-start;
+  }
+  #learning-settings-dialog {
+    padding: 17px;
+  }
+  .learning-policy-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 8px;
+    padding-top: 8px;
+  }
+  .learning-policy-row > strong {
+    grid-column: 1 / -1;
+  }
+  .learning-impact ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .learning-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #learning-settings-save {
+    grid-column: 1 / -1;
+  }
 }
 #archive-review-index > label {
   display: block;

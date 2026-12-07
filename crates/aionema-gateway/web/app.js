@@ -114,7 +114,9 @@ async function api(path, method = "GET", body) {
     try {
       detail = (await result.json()).error;
     } catch {}
-    throw new Error(detail || "请求失败 · HTTP " + result.status);
+    const error = new Error(detail || "请求失败 · HTTP " + result.status);
+    error.status = result.status;
+    throw error;
   }
   return result.status === 204 ? null : result.json();
 }
@@ -216,6 +218,8 @@ async function reload() {
   store.research = mode.session;
   $("research-bar").hidden = !mode.session;
   $("research-start").hidden = !!mode.session;
+  $("chat-learning-settings").hidden = !!mode.session;
+  $("library-learning-settings").hidden = !!mode.session;
   $("intake-open").hidden = !!mode.session;
   $("archive-review-open").hidden = !!mode.session;
   $("reflect-open").hidden = !!mode.session;

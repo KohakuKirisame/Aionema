@@ -647,6 +647,7 @@ impl Ledger {
             return Ok(());
         };
         let binding = base.subject.model_version(&topic.scope);
+        let learning = base.subject.learning_version(&topic.scope);
         if expected.is_some_and(|v| v != binding) {
             return Err(StoreError::Stale);
         }
@@ -667,7 +668,8 @@ impl Ledger {
             state.active()?;
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
             let current = a.runnable(id, at).ok_or(StoreError::Stale)?;
-            if state.subject.model_version(&topic.scope) != binding
+            if state.subject.learning_version(&topic.scope) != learning
+                || state.subject.model_version(&topic.scope) != binding
                 || current.version != topic.version
                 || Attention::context(&state.subject, current, at) != ctx
             {
@@ -700,8 +702,13 @@ impl Ledger {
             })
         } else {
             model.plan(&ctx)
-        }
-        .and_then(|p| {
+        };
+        let meter = generated
+            .as_ref()
+            .ok()
+            .and_then(|p| p.model.as_ref())
+            .map(|m| m.usage.clone());
+        let generated = generated.and_then(|p| {
             base.subject
                 .validate_plan(&p, &ctx)
                 .map(|_| p)
@@ -710,11 +717,7 @@ impl Ledger {
         let failed = generated.as_ref().err().cloned();
         self.change(clock, "settle_model", |tx, state, at| {
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
-            let usage = generated
-                .as_ref()
-                .ok()
-                .and_then(|p| p.model.as_ref())
-                .map(|m| &m.usage);
+            let usage = meter.as_ref();
             let actual = usage.and_then(|m| m.total);
             let components = usage.and_then(|m| m.input?.checked_add(m.output?));
             let mismatch = usage.is_some_and(|m| {
@@ -741,7 +744,8 @@ impl Ledger {
             else {
                 return Ok(((), true));
             };
-            if state.subject.model_version(&ctx.question.scope) != binding
+            if state.subject.learning_version(&ctx.question.scope) != learning
+                || state.subject.model_version(&ctx.question.scope) != binding
                 || super::editor::locked(tx, &ctx.question.scope, at)?
                 || state.lifecycle != Lifecycle::Active
                 || at >= a.topics[i].deadline

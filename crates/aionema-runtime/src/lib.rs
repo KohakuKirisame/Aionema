@@ -47,6 +47,8 @@ pub enum Error {
 struct Queued {
     #[serde(default)]
     binding_version: i64,
+    #[serde(default, skip_serializing_if = "is_zero_version")]
+    learning_version: i64,
     #[serde(default)]
     expected_chat: Option<Vec<(String, u64)>>,
     #[serde(default)]
@@ -63,6 +65,10 @@ struct Queued {
     knowledge: Vec<social::Use>,
     action: Action,
     evidence: Vec<String>,
+}
+
+fn is_zero_version(version: &i64) -> bool {
+    *version == 0
 }
 
 /// Single-subject actor. Operators can inspect its ledger. Models receive only a Context.
@@ -93,6 +99,12 @@ pub struct Subject {
     pending: BTreeSet<String>,
     outbox: BTreeMap<String, Queued>,
     trace: Vec<Trace>,
+}
+
+struct PlannedTurn {
+    context: Context,
+    decision: DecisionPlan,
+    input_bytes: usize,
 }
 
 impl Subject {
@@ -163,7 +175,26 @@ impl Subject {
 
     fn log(&mut self, at: i64, id: &str, stage: Stage, evidence: Vec<String>) {
         self.social_receipt(at, id, &stage);
+        let disabled_learning = if stage == Stage::Observed {
+            self.event(id)
+                .filter(|e| matches!(e.kind, EventKind::Message { .. }))
+                .map(|e| {
+                    let settings = self.library.settings(&e.scope);
+                    [
+                        LearnedKind::Expression,
+                        LearnedKind::Jargon,
+                        LearnedKind::Sticker,
+                    ]
+                    .into_iter()
+                    .filter(|kind| !settings.category(*kind).learn)
+                    .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         self.trace.push(Trace {
+            disabled_learning,
             at,
             event: id.to_owned(),
             stage,
@@ -425,20 +456,31 @@ impl Subject {
         clock: &impl Clock,
         model: &mut impl Model,
     ) -> Result<(), Error> {
-        let at = clock.now();
-        self.check_time(at)?;
+        let started = clock.now();
+        self.check_time(started)?;
         if !self.pending.contains(id) {
             return Ok(());
         }
-        if let Some((stage, evidence)) = self.closed(id, at) {
-            self.pending.remove(id);
-            self.log(at, id, stage, evidence);
-            return Ok(());
+        let turn = self.prepare_turn(id, started, model)?;
+        let finished = if turn.is_some() { clock.now() } else { started };
+        if finished < started {
+            return Err(Error::Clock);
+        }
+        self.finish_turn(id, finished, turn)
+    }
+
+    fn prepare_turn(
+        &self,
+        id: &str,
+        at: i64,
+        model: &mut impl Model,
+    ) -> Result<Option<PlannedTurn>, Error> {
+        if self.closed(id, at).is_some() {
+            return Ok(None);
         }
         let context = self.context(id, at);
-        let evidence = context.evidence();
         let input_bytes = serde_json::to_vec(&context)?.len();
-        let plan = if let Some(reply) = self.control_feedback(id) {
+        let decision = if let Some(reply) = self.control_feedback(id) {
             DecisionPlan {
                 choice: Choice::Reply(reply.into()),
                 model: None,
@@ -448,21 +490,29 @@ impl Subject {
         } else {
             model.plan(&context).map_err(Error::Model)?
         };
-        self.validate_plan(&plan, &context)?;
-        let finished = clock.now();
-        if finished < at {
-            return Err(Error::Clock);
+        Ok(Some(PlannedTurn {
+            context,
+            decision,
+            input_bytes,
+        }))
+    }
+
+    fn finish_turn(&mut self, id: &str, at: i64, turn: Option<PlannedTurn>) -> Result<(), Error> {
+        if let Some(p) = &turn {
+            self.validate_plan(&p.decision, &p.context)?;
         }
         self.pending.remove(id);
-        if let Some((stage, evidence)) = self.closed(id, finished) {
-            self.log(finished, id, stage, evidence);
+        if let Some((stage, evidence)) = self.closed(id, at) {
+            self.log(at, id, stage, evidence);
             return Ok(());
         }
-        if self.context(id, finished).evidence() != evidence {
-            self.log(finished, id, Stage::EvidenceChanged, evidence);
+        let turn = turn.ok_or(Error::InvalidEvent)?;
+        let evidence = turn.context.evidence();
+        if self.context(id, at).evidence() != evidence {
+            self.log(at, id, Stage::EvidenceChanged, evidence);
             return Ok(());
         }
-        self.record_choice(id, finished, context, plan, input_bytes, None);
+        self.record_choice(id, at, turn.context, turn.decision, turn.input_bytes, None);
         Ok(())
     }
 
@@ -523,6 +573,7 @@ impl Subject {
                 id.to_owned(),
                 Queued {
                     binding_version: self.model_version(&context.question.scope),
+                    learning_version: self.learning_version(&context.question.scope),
                     knowledge: context.knowledge.iter().map(|s| s.permit.clone()).collect(),
                     expected_chat,
                     expected_evidence,
@@ -557,6 +608,7 @@ impl Subject {
         let id = &queued.action.question;
         if self.event(id).is_none()
             || self.model_version(&queued.action.scope) != queued.binding_version
+            || self.learning_version(&queued.action.scope) != queued.learning_version
         {
             return Some((Stage::EvidenceChanged, queued.evidence.clone()));
         }

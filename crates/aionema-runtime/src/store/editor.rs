@@ -155,6 +155,28 @@ fn branch_item(
     Ok((item, version))
 }
 
+pub(super) fn daily_operator(
+    tx: &Transaction<'_>,
+    state: &Snapshot,
+    who: &EditorIdentity,
+    scope: &Scope,
+    at: i64,
+) -> Result<()> {
+    if who.operator.trim().is_empty() || who.login.is_empty() || who.expected_branch.is_some() {
+        return Err(denied("a daily operator login is required"));
+    }
+    let revoked: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM revoked_editor_logins WHERE login=?1 AND until>unixepoch())",
+        [&who.login],
+        |r| r.get(0),
+    )?;
+    if revoked {
+        return Err(denied("the operator login is revoked"));
+    }
+    writable(tx, scope, at)?;
+    importable(tx, state, who, scope, at)
+}
+
 pub(super) fn importable(
     tx: &Transaction<'_>,
     state: &Snapshot,
@@ -166,7 +188,7 @@ pub(super) fn importable(
         match study::branch_spec(tx, &branch, state, at) {
             Ok(_) => {
                 return Err(denied(
-                    "close this room's research session before importing mainline material",
+                    "close this room's research session before modifying mainline state",
                 ));
             }
             Err(StoreError::Research(_) | StoreError::Inactive) => {}

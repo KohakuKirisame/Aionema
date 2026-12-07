@@ -4,6 +4,7 @@ use super::*;
 mod archive_review;
 mod binding;
 mod intake;
+mod learning_settings;
 mod platforms;
 mod reflection;
 mod research;
@@ -746,6 +747,7 @@ pub fn router(app: App) -> Router {
         .route("/api/profiles/active", post(select_profile))
         .merge(binding::routes())
         .merge(intake::routes())
+        .merge(learning_settings::routes())
         .merge(archive_review::routes())
         .merge(reflection::routes())
         .merge(social::routes())
@@ -771,6 +773,15 @@ pub fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/learning-settings.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/learning-settings.js"),
                 )
             }),
         )

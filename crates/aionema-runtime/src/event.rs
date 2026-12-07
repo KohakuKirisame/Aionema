@@ -318,6 +318,8 @@ pub enum Stage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model_call: Option<Box<ModelCall>>,
     },
+    /// Usage returned by a provider whose output lost its room settings authorization.
+    DiscardedModelCall(Box<ModelCall>),
     Receipt(Receipt),
 }
 
@@ -327,6 +329,9 @@ pub struct Trace {
     pub event: String,
     #[serde(flatten)]
     pub stage: Stage,
+    /// Categories excluded from automatic learning at the original message observation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disabled_learning: Vec<crate::LearnedKind>,
     /// Identifiers of the exact authorized observations used at this stage.
     pub evidence: Vec<String>,
 }
