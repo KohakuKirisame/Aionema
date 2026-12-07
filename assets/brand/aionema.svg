@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="348" viewBox="0 0 960 348"
+     role="img" aria-labelledby="title description">
+  <title id="title">Aionema 恒宇</title>
+  <desc id="description">An ice-blue four-pointed star inside a fine circle. Two elliptical orbits cross a deep blue star field.</desc>
+  <defs>
+    <radialGradient id="sky">
+      <stop stop-color="#2b3b54"/>
+      <stop offset="1" stop-color="#0a0e18"/>
+    </radialGradient>
+    <linearGradient id="near" gradientUnits="userSpaceOnUse" x1="-180" y1="0" x2="180" y2="0">
+      <stop stop-color="#99c3e5"/>
+      <stop offset="1" stop-color="#e9f1fc"/>
+    </linearGradient>
+    <linearGradient id="far" gradientUnits="userSpaceOnUse" x1="-180" y1="0" x2="180" y2="0">
+      <stop stop-color="#6b88a6"/>
+      <stop offset="1" stop-color="#9ca7b6"/>
+    </linearGradient>
+    <clipPath id="frame"><rect width="960" height="348" rx="24"/></clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="960" height="348" fill="url(#sky)"/>
+    <g id="distant-stars" fill="#d9e3f3" opacity=".55">
+      <circle cx="583.4" cy="2.6" r="1.05"/>
+      <circle cx="461.5" cy="8.0" r="1.05"/>
+      <circle cx="339.3" cy="12.8" r="1.05"/>
+      <circle cx="216.8" cy="17.8" r="1.05"/>
+      <circle cx="870.8" cy="25.9" r="1.05"/>
+      <circle cx="748.7" cy="31.1" r="1.05"/>
+      <circle cx="626.4" cy="36.2" r="1.05"/>
+      <circle cx="504.2" cy="41.2" r="1.05"/>
+      <circle cx="382.1" cy="46.4" r="1.05"/>
+      <circle cx="75.8" cy="54.4" r="1.05"/>
+      <circle cx="913.5" cy="59.6" r="1.05"/>
+      <circle cx="791.5" cy="64.6" r="1.05"/>
+      <circle cx="669.3" cy="69.6" r="1.05"/>
+      <circle cx="547.1" cy="74.7" r="1.05"/>
+      <circle cx="425.0" cy="79.9" r="1.05"/>
+      <circle cx="118.6" cy="88.0" r="1.05"/>
+      <circle cx="956.4" cy="93.1" r="1.05"/>
+      <circle cx="834.4" cy="98.0" r="1.05"/>
+      <circle cx="712.0" cy="103.1" r="1.05"/>
+      <circle cx="589.9" cy="108.2" r="1.05"/>
+      <circle cx="283.8" cy="116.3" r="1.05"/>
+      <circle cx="161.5" cy="121.4" r="1.05"/>
+      <circle cx="39.2" cy="126.4" r="1.05"/>
+      <circle cx="877.3" cy="131.7" r="1.05"/>
+      <circle cx="754.9" cy="136.6" r="1.05"/>
+      <circle cx="326.7" cy="149.8" r="1.05"/>
+      <circle cx="204.4" cy="155.0" r="1.05"/>
+      <circle cx="82.0" cy="160.1" r="1.05"/>
+      <circle cx="920.0" cy="165.0" r="1.05"/>
+      <circle cx="675.6" cy="175.2" r="1.05"/>
+      <circle cx="369.3" cy="183.3" r="1.05"/>
+      <circle cx="247.3" cy="188.5" r="1.05"/>
+      <circle cx="124.9" cy="193.5" r="1.05"/>
+      <circle cx="840.6" cy="203.7" r="1.05"/>
+      <circle cx="534.4" cy="211.7" r="1.05"/>
+      <circle cx="412.2" cy="216.8" r="1.05"/>
+      <circle cx="290.1" cy="221.7" r="1.05"/>
+      <circle cx="45.6" cy="232.1" r="1.05"/>
+      <circle cx="883.5" cy="237.0" r="1.05"/>
+      <circle cx="577.2" cy="245.3" r="1.05"/>
+      <circle cx="455.1" cy="250.2" r="1.05"/>
+      <circle cx="210.6" cy="260.5" r="1.05"/>
+      <circle cx="88.5" cy="265.3" r="1.05"/>
+      <circle cx="926.5" cy="270.7" r="1.05"/>
+      <circle cx="619.8" cy="278.6" r="1.05"/>
+      <circle cx="375.9" cy="288.8" r="1.05"/>
+      <circle cx="253.5" cy="293.9" r="1.05"/>
+      <circle cx="131.3" cy="299.2" r="1.05"/>
+      <circle cx="785.4" cy="307.0" r="1.05"/>
+      <circle cx="540.7" cy="317.2" r="1.05"/>
+      <circle cx="418.7" cy="322.1" r="1.05"/>
+      <circle cx="296.4" cy="327.4" r="1.05"/>
+      <circle cx="174.1" cy="332.4" r="1.05"/>
+      <circle cx="705.7" cy="345.7" r="1.05"/>
+    </g>
+    <g id="bright-stars" fill="#c6d9ed" opacity=".58">
+      <circle cx="33.0" cy="21.0" r="2.7"/>
+      <circle cx="467.6" cy="113.3" r="2.7"/>
+      <circle cx="632.8" cy="141.8" r="2.7"/>
+      <circle cx="797.7" cy="170.1" r="2.7"/>
+      <circle cx="2.8" cy="198.5" r="2.7"/>
+      <circle cx="167.9" cy="227.0" r="2.7"/>
+      <circle cx="332.8" cy="255.4" r="2.7"/>
+      <circle cx="498.0" cy="283.7" r="2.7"/>
+      <circle cx="662.9" cy="312.2" r="2.7"/>
+      <circle cx="827.9" cy="340.5" r="2.7"/>
+    </g>
+    <g id="emblem" transform="translate(480 174)">
+      <g fill="none">
+        <circle r="102" stroke="#a2bbcc" stroke-opacity=".52" stroke-width="1.8"/>
+        <ellipse rx="180" ry="48" transform="rotate(32)" stroke="url(#far)" stroke-width="3"/>
+        <ellipse rx="180" ry="48" transform="rotate(-32)" stroke="url(#near)" stroke-width="4"/>
+      </g>
+      <circle cx="-147" cy="93" r="6" fill="#b0d0eb"/>
+      <circle cx="147" cy="-93" r="8" fill="#e7f1fb"/>
+      <path d="M0 -69 L12 -12 69 0 12 12 0 69 -12 12 -69 0 -12 -12 Z" fill="#e0ecfa"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,17 @@
+[workspace]
+members = [
+    "crates/aionema-life",
+    "crates/aionema-memory",
+    "crates/aionema-runtime",
+    "crates/aionema-gateway",
+    "crates/aionema-migration",
+    "crates/aionema-research",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2024"
+rust-version = "1.85"
+repository = "https://github.com/KohakuKirisame/Aionema"
+publish = false

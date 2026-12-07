@@ -1,0 +1,8 @@
+[package]
+name = "aionema-memory"
+description = "Long-term memory and provenance for Aionema."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true

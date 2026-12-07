@@ -1,0 +1,8 @@
+[package]
+name = "aionema-gateway"
+description = "Live messaging gateways and plugin integration for Aionema."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true

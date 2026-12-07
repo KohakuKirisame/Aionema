@@ -1,0 +1,23 @@
+# Only release-facing files are eligible for tracking.
+*
+!/.gitignore
+!/README.md
+!/Cargo.toml
+!/Cargo.lock
+
+!/assets/
+!/assets/brand/
+!/assets/brand/aionema.svg
+!/assets/brand/aionema.png
+
+!/crates/
+!/crates/aionema-life/
+!/crates/aionema-memory/
+!/crates/aionema-runtime/
+!/crates/aionema-gateway/
+!/crates/aionema-migration/
+!/crates/aionema-research/
+!/crates/*/Cargo.toml
+!/crates/*/src/
+!/crates/*/src/**/
+!/crates/*/src/**/*.rs
