@@ -5,6 +5,7 @@ mod event;
 pub mod social;
 pub use aionema_memory::learning::{Hint, Kind as LearnedKind, Learned, MediaRef};
 pub mod provider;
+pub mod retrieval;
 pub mod store;
 pub use aionema_memory::SourceKind;
 pub use event::*;
@@ -69,6 +70,8 @@ pub struct Subject {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     grants: Option<Vec<aionema_life::Grant>>,
     gate: Gate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retrieval: Option<retrieval::Controller>,
     memory: Memory,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     extracts: Vec<aionema_memory::reflection::IndexEntry>,
@@ -92,6 +95,7 @@ impl Subject {
             social: social::Social::default(),
             birth: Birth::register(profile, clock.now()).map_err(Error::Birth)?,
             gate,
+            retrieval: None,
             memory: Memory::default(),
             extracts: vec![],
             library: Default::default(),
@@ -315,7 +319,9 @@ impl Subject {
             EventKind::Question { key, .. } => key.as_ref(),
             _ => None,
         };
+        let lookup = self.retrieve_for(question);
         let fact = key
+            .filter(|_| lookup)
             .and_then(|k| self.memory.as_of(&question.scope, k, at, at))
             .cloned();
         let dispositions = key
@@ -345,18 +351,26 @@ impl Subject {
             ChatView {
                 referenced,
                 history,
-                learned: self
-                    .library
-                    .recall(&question.scope, &question.speaker, &question.text),
+                learned: if lookup {
+                    self.library
+                        .recall(&question.scope, &question.speaker, &question.text)
+                } else {
+                    Vec::new()
+                },
             }
         });
-        let consolidated = self.recall_extracts(&question.scope, &question.text);
-        let knowledge = self
-            .consider_knowledge(question, at)
-            .into_iter()
-            .filter(|v| v.permit.decision.permits())
-            .take(3)
-            .collect();
+        let (consolidated, knowledge) = if lookup {
+            (
+                self.recall_extracts(&question.scope, &question.text),
+                self.consider_knowledge(question, at)
+                    .into_iter()
+                    .filter(|v| v.permit.decision.permits())
+                    .take(3)
+                    .collect(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Context {
             knowledge,
             consolidated,
@@ -457,7 +471,12 @@ impl Subject {
             self.save_candidate(&context.question, knowledge);
         }
         let mut allowed = 0;
-        for mut selection in self.consider_knowledge(&context.question, at) {
+        let considered = if self.retrieve_for(&context.question) {
+            self.consider_knowledge(&context.question, at)
+        } else {
+            Vec::new()
+        };
+        for mut selection in considered {
             if selection.permit.decision.permits() {
                 allowed += 1;
                 if allowed > 3 {

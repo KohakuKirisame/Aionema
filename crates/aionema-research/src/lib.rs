@@ -3,6 +3,7 @@
 pub mod attention;
 pub mod reflection;
 pub mod singing;
+pub mod society;
 pub mod star_chart;
 
 use aionema_life::BirthProfile;

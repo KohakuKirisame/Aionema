@@ -103,6 +103,17 @@ impl Ledger {
         Self::delivery(&self.connection, id)
     }
 
+    pub fn uncertain_deliveries(&self) -> Result<Vec<String>> {
+        let mut query = self
+            .connection
+            .prepare("SELECT question FROM deliveries WHERE status=?1 ORDER BY question")?;
+        let rows = query.query_map(
+            [serde_json::to_string(&DeliveryStatus::Uncertain)?],
+            |row| row.get(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     fn record_delivery(tx: &Transaction<'_>, id: &str, status: &DeliveryStatus) -> Result<()> {
         tx.execute(
             "INSERT INTO deliveries VALUES (?1,?2)

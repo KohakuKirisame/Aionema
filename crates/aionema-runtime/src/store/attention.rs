@@ -1,6 +1,7 @@
 //! Deadline-aware topic nomination and the four resource ledgers for a native host.
 
 use super::*;
+use crate::retrieval::Controller;
 use crate::{Choice, Context, EventKind, Stage, TokenQuote};
 use aionema_life::Scope;
 use std::collections::BTreeMap;
@@ -508,6 +509,13 @@ pub(super) fn checkpoint_bytes(connection: &Connection) -> Result<u64> {
 }
 
 impl Snapshot {
+    pub fn retrieval_controller(&self) -> Option<&Controller> {
+        self.subject.retrieval.as_ref()
+    }
+    pub fn outstanding_topics(&self) -> usize {
+        self.attention.as_ref().map_or(0, |a| a.topics.len())
+    }
+
     pub fn budget(&self) -> Result<Option<BudgetView>> {
         self.attention
             .as_ref()
@@ -788,5 +796,34 @@ impl Ledger {
             return Err(Error::Model(error).into());
         }
         Ok(())
+    }
+}
+
+impl Ledger {
+    pub fn configure_retrieval(
+        &mut self,
+        policy: Controller,
+        clock: &impl crate::Clock,
+    ) -> Result<()> {
+        let provenance = match &policy {
+            Controller::Always => None,
+            Controller::Linear {
+                training_sha256, ..
+            } => Some(training_sha256),
+            Controller::Table { module_sha256, .. } => Some(module_sha256),
+        };
+        if provenance.is_some_and(|p| p.len() != 64 || !p.bytes().all(|v| v.is_ascii_hexdigit())) {
+            return Err(StoreError::Research(
+                "expected SHA-256 controller provenance",
+            ));
+        }
+        self.change(clock, "configure_retrieval", |_, s, _| {
+            if !matches!(s.lifecycle(), Lifecycle::Staged | Lifecycle::Suspended) {
+                return Err(StoreError::Inactive);
+            }
+            let changed = s.subject.retrieval.as_ref() != Some(&policy);
+            s.subject.retrieval = Some(policy);
+            Ok(((), changed))
+        })
     }
 }

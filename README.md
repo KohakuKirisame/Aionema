@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.3 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.4 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -84,6 +84,12 @@ Aster can revisit a promise while asleep. An extract can be recalled with its so
 在私聊告诉 Aster「潮灯是指值夜结束的信号」，再到群里问潮灯的含义。Aster 会判断是否转述，能注明这只是听来的说法。管理员可在「知识与关系」查看出处、决定理由，以及一项预测后来有没有应验。
 
 Tell Aster what a tide lantern means in a private conversation. Ask about it in a group. Aster can carry the meaning across, qualify what it heard or keep it to itself. Open the knowledge view to follow the decision back to the original observation.
+
+## 两个观察者 · Two observers
+
+南站教会北站一个夜班用语。北站能在下次提问时找回这句话，也能说明它从哪里听来。两位观察者有独立账本。科研工具可以重放一个月的合成会话，比较哪些回答找回了证据、用了多少计算预算。
+
+One observer learns a watchword from another. Both keep their own history. Replay the same month with two retrieval policies and trace each delivered answer to the evidence available to its speaker.
 
 ## 从这里开始 · Start here
 

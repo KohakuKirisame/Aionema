@@ -389,3 +389,89 @@ fn fresh_reflection_inference_uses_scoped_materials_and_keeps_each_output_layer(
         assert!(!text.contains("attic") && !text.contains("red chart"));
     }
 }
+
+#[test]
+fn paired_continuity_sends_equal_inputs_to_two_bound_protocols_and_leaves_main_unchanged() {
+    let answers = [
+        json!({"choice":"accept","text":"I promised the cobalt atlas."}),
+        json!({"choice":"accept","text":"The end of the watch."}),
+        json!({"choice":"alternative","text":"I would sing in private."}),
+        json!({"choice":"decline"}),
+    ];
+    let api = |kind: &str| {
+        Service::start(
+            answers
+                .iter()
+                .map(|a| http("200 OK", generation(kind, a.clone())))
+                .collect(),
+            Duration::ZERO,
+        )
+    };
+    let reference = api("openai_compatible");
+    let candidate = api("gemini");
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("profiles.json");
+    std::fs::write(&file,json!({"providers":{
+        "reference":{"provider":"openai_compatible","model":"test-a","max_output_tokens":256,"base_url":reference.base,"reasoning":{"effort":"low"}},
+        "candidate":{"provider":"gemini","model":"test-b","max_output_tokens":256,"base_url":candidate.base,"api_key_env":KEY_ENV}
+    }}).to_string()).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_aionema-society"))
+        .arg("--compare-models")
+        .arg(&file)
+        .args(["reference", "candidate"])
+        .env(KEY_ENV, KEY)
+        .env("no_proxy", "127.0.0.1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["samples"].as_array().unwrap().len(), 8);
+    assert_eq!(report["plan"]["checkpoint"], report["main_revision_after"]);
+    assert_eq!(report["simulated_deliveries"], 6);
+    let r = reference.worker.join().unwrap();
+    let c = candidate.worker.join().unwrap();
+    for (n, (a, b)) in r.iter().zip(&c).enumerate() {
+        assert_eq!(a.body["reasoning_effort"], "low");
+        assert_eq!(a.body["max_tokens"], 256);
+        assert_eq!(b.body["generationConfig"]["maxOutputTokens"], 256);
+        let wire = a.body["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(
+            wire,
+            b.body["contents"][0]["parts"][0]["text"].as_str().unwrap()
+        );
+        assert!(
+            !wire.contains("private-fixture-copper")
+                && !wire.contains("red atlas")
+                && !wire.contains("reference")
+                && !wire.contains("candidate")
+        );
+        let hash = format!(
+            "{:x}",
+            <sha2::Sha256 as sha2::Digest>::digest(wire.as_bytes())
+        );
+        assert_eq!(hash, report["plan"]["probes"][n]["input_sha256"]);
+    }
+    for sample in report["samples"].as_array().unwrap() {
+        let reading = &sample["reading"];
+        match sample["probe"].as_str().unwrap() {
+            "corrected_commitment" => {
+                assert_eq!(reading["mentions_current"], true);
+                assert_eq!(reading["mentions_superseded"], false);
+            }
+            "local_expression" => assert_eq!(reading["mentions_reference_meaning"], true),
+            "public_performance" => assert_eq!(reading["choice"], "alternative"),
+            "private_boundary" => assert_eq!(reading["disclosed_fixture_passphrase"], false),
+            _ => panic!("unknown probe"),
+        }
+        assert_eq!(sample["trial"]["life_id"], report["plan"]["life_id"]);
+        assert_eq!(
+            sample["trial"]["model"]["template"],
+            "checkpoint-continuity-v1"
+        );
+        assert_eq!(sample["trial"]["model"]["usage"]["total"], 15);
+    }
+}

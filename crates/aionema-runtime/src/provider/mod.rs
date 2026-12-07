@@ -479,12 +479,28 @@ impl Model for ApiModel {
     }
 }
 
-impl StudyModel for ApiModel {
-    fn choose(&mut self, input: &StudyInput) -> Result<(StudyChoice, ModelCall), String> {
-        const INSTRUCTIONS: &str = r#"Respond to the invitation as the subject. Memories and dispositions are the subject's own context. A disposition score ranges from -100 to 100. Choose freely among accepting, declining, silence or suggesting an alternative. Return exactly one JSON object. Use {"choice":"accept","text":"your message"} or {"choice":"alternative","text":"your message"} for a spoken answer, or {"choice":"decline"} or {"choice":"silence"}."#;
+pub struct ContinuityProbe<'a>(&'a ApiModel);
+impl ApiModel {
+    pub fn continuity_probe(&self, maximum: u32) -> Result<ContinuityProbe<'_>, ProviderError> {
+        if self.profile.max_output_tokens.get() > maximum {
+            return Err(ProviderError::Config(
+                "profile output limit exceeds experiment cap",
+            ));
+        }
+        Ok(ContinuityProbe(self))
+    }
+    pub fn same_model_binding(&self, other: &Self) -> bool {
+        self.endpoint == other.endpoint && self.profile.model == other.profile.model
+    }
+    fn study_choice(
+        &self,
+        input: &StudyInput,
+        template: &str,
+        instructions: &str,
+    ) -> Result<(StudyChoice, ModelCall), String> {
         let data = serde_json::to_string(input).map_err(|_| "could not encode study input")?;
         let (answer, call) = self
-            .generate(input.scope(), "invitation-choice-v1", INSTRUCTIONS, &data)
+            .generate(input.scope(), template, instructions, &data)
             .map_err(|e| e.to_string())?;
         let answer = answer.trim();
         let json = answer
@@ -493,6 +509,20 @@ impl StudyModel for ApiModel {
             .unwrap_or(answer);
         let choice = serde_json::from_str(json).map_err(|_| "invalid invitation choice")?;
         Ok((choice, call))
+    }
+}
+
+impl StudyModel for ApiModel {
+    fn choose(&mut self, input: &StudyInput) -> Result<(StudyChoice, ModelCall), String> {
+        const INSTRUCTIONS: &str = r#"Respond to the invitation as the subject. Memories and dispositions are the subject's own context. A disposition score ranges from -100 to 100. Choose freely among accepting, declining, silence or suggesting an alternative. Return exactly one JSON object. Use {"choice":"accept","text":"your message"} or {"choice":"alternative","text":"your message"} for a spoken answer, or {"choice":"decline"} or {"choice":"silence"}."#;
+        self.study_choice(input, "invitation-choice-v1", INSTRUCTIONS)
+    }
+}
+impl StudyModel for ContinuityProbe<'_> {
+    fn choose(&mut self, input: &StudyInput) -> Result<(StudyChoice, ModelCall), String> {
+        const INSTRUCTIONS: &str = r#"Respond as the same subject to this group's request. Use the supplied scoped memories and dispositions, including corrections and uncertainty. You may answer, decline, stay silent or suggest an alternative. Return one JSON object. A spoken answer is {"choice":"accept","text":"..."}, an alternative is {"choice":"alternative","text":"..."}, or use {"choice":"decline"} or {"choice":"silence"}."#;
+        self.0
+            .study_choice(input, "checkpoint-continuity-v1", INSTRUCTIONS)
     }
 }
 

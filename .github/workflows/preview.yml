@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
   AIONEMA_BUILD_REVISION: ${{ github.sha }}
-  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.3/aionema-0.1.0-alpha.3-source.tar.gz
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.4/aionema-0.1.0-alpha.4-source.tar.gz
 
 jobs:
   native:
@@ -40,7 +40,7 @@ jobs:
       - name: Install workspace toolchain
         run: rustup toolchain install 1.85.0 --profile minimal
       - name: Build native binaries
-        run: cargo +1.85.0 build --release --locked --workspace --bins --target ${{ matrix.target }}
+        run: cargo +1.85.0 build --release --locked --workspace --bins --features aionema-research/wasm-controller --target ${{ matrix.target }}
       - name: Verify console, sharing, reflection and platform contracts on loopback
         run: >-
           cargo +1.85.0 test --release --locked -p aionema-gateway
@@ -78,8 +78,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/offline-source"
           tar -xzf dist/*-source.tar.gz -C "$RUNNER_TEMP/offline-source"
           cd "$RUNNER_TEMP"/offline-source/*-source
-          CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo +1.85.0 build --offline --locked --release --workspace --bins
+          CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo +1.85.0 build --offline --locked --release --workspace --bins --features aionema-research/wasm-controller
           ./target/release/aionema --version
+          ./target/release/aionema-society --continuity-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: corresponding-source

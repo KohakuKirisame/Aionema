@@ -60,7 +60,7 @@ Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use an
 
 ## Knowledge across conversations
 
-In preview 0.1.0-alpha.3, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
+In preview 0.1.0-alpha.4, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
 
 Open **学习目录 → 知识与关系** as an administrator. The source room lists what people actually said, including conflicting accounts, self-reports, observed images and later corrections. Switch the view to **跨会话判断** to see the item, version, destination, purpose and decision. The local policy considers relevant subjects, directed trust and the life’s current attitudes. Raw attachments and the source identity stay in the source room.
 

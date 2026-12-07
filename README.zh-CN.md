@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.3 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.4 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -54,6 +54,10 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 ## 一句听来的话能走多远？
 
 在私聊告诉 Aster「潮灯是指值夜结束的信号」，再到另一个群里问它潮灯的含义。Aster 可以注明这是听来的说法，也可以选择保留。管理台提供「知识与关系」，管理员可以循着一次判断找到原消息，也能看它对下一条消息的预测是否应验。
+
+## 两个值夜的观察者
+
+南站把一个夜班用语告诉北站。下次有人问起，北站可以引用自己实际听到的那条消息。两位观察者各有账本、会话权限和每日预算。科研工具可以重放一个月的合成值班记录，逐次比较固定策略与学习策略使用了哪些证据。[复现实验](docs/guides/research.zh-CN.md#two-observers)
 
 ## 体验研究预览
 

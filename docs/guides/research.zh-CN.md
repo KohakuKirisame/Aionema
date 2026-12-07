@@ -101,3 +101,44 @@ cargo run --locked -p aionema-research --bin aionema-reflect
 运行 `cargo test --locked -p aionema-runtime store::social::tests` 验证消息更正、版本复核、跨会话擦除及从第 6 版账本升级。运行 `cargo test --locked -p aionema-gateway --test console` 验证授权消息、模型实际收到的字段、严格同意、重启和多模态反馈。实验使用临时账本、本地模型服务和模拟平台投递。
 
 「知识与关系」保留关系方向和平台、账号、成员编号。信任、亲近、熟悉度分别保存证据。当发言人承诺「我下一条发图」，可以用这位发言人接下来实际发来的图文检验预测。其他账号或成员发图不会产生验证结果。对外动作另有送达预测，平台确认后才将未知回执记作送达。管理员还可以基于某条观测，预测该成员下一条消息的类型。到期未收到对应观测，结果保持未知。
+
+<a id="two-observers"></a>
+
+## 两个观察者的长期实验
+
+使用预览包内的 `aionema-society`，或运行 `cargo build --release --locked -p aionema-research --bin aionema-society --features wasm-controller`。每个条件下从空库创建两个同名主体，各有 LifeId、SQLite 账本、会话授权和每日预算。频道只传递获准的话语，对方写入观察后才产生送达回执。重启后可用这条观察核对丢失的回执。
+
+```sh
+aionema-society --days 7
+aionema-society --days 30 --seed 41
+aionema-society --wasm examples/recall-policy.wasm --days 7
+aionema-society --continuity-plan
+```
+
+合成事件包括每周更正、群内传言、普通聊天入口中的私聊资料提问，以及对另一位主体所教用语的召回。单独的交班样本允许往返投递三次，随后关闭路径。监督训练使用另外三个房间的 18 条合成标签。逻辑回归依据四项可见特征和偏置决定是否请求长期记忆。宿主复核作用域与每次推理预算。固定对照始终请求获准的长期资料。
+
+| 模拟时间，种子 41 | 固定策略，有据送达／机会 | 学习策略，有据送达／机会 | 参考 token，固定／学习 |
+| --- | --- | --- | --- |
+| 7 天 | 30／35 | 31／35 | 82,648／83,707 |
+| 30 天 | 122／150 | 123／150 | 389,197／376,737 |
+
+有据送达要求内容符合当时有效的合成资料、决定记录引用指定证据，且对方账本实际收到回答。两个 30 天条件下，均未记录无依据回答，计量输入中均未出现受保护的私聊标记。本地参考模型按每个 UTF-8 字节一个 token 计量。JSON 提供训练及事件流指纹、各主体预算、数据库与 WAL 字节数、轮末队列、局部延迟分位数及可取得的进程 RSS。切换种子可让两组以同样顺序重排独立机会。
+
+**Wasm 检索建议。** 源码构建通过 `--features wasm-controller` 启用。导出函数为 `aionema_retrieve_v1(i32) -> i32`，低四位依次表示点名、话题、召回词和社交词。返回 0 跳过、1 请求检索。宿主在新实例中分别计算 16 种输入，每次限 10,000 个燃料单位、一页 64 KiB 内存和 16 个表元素。模块没有主机导入，在线判定使用生成的建议表并保留模块哈希。预览包示例位于 `examples/`，源码中位于 `docs/guides/`。[示例源码](recall-policy.wat) · [编译好的示例](recall-policy.wasm)
+
+**跨模型对照。** `--continuity-plan` 先构造两条分支，全程本地运行。实网复验需在本机配置中选择两个不同的模型绑定，每次输出上限设为 256 或更低。下列命令对每个模型各发送四个合成场景，按场景交替先后次序。报告保存输入指纹、服务返回的模型 ID 和用量、各自选择、模拟回执及主线修订号。分别读取更正后的承诺、用语释义、自由表演选择及私聊标记。配置与原始结果留在本机。[模型配置](providers.zh-CN.md)
+
+```sh
+aionema-society --compare-models providers.local.json reference candidate
+```
+
+**真实经过时间。** `--days` 使用加速的实验时钟。测量机器上的实际运行时长时，为每次实验指定独立目录。7 天对应 604800 秒，30 天对应 2592000 秒，下面示例每 6 小时运行一轮合成会话。前台进程将周期、资源样本及两个 LifeId 写入本机。
+
+```sh
+aionema-society --soak study-week --duration-seconds 604800 --cycle-seconds 21600
+aionema-society --soak-status study-week
+aionema-society --soak-resume study-week
+aionema-society --soak-stop study-week
+```
+
+可从第二个终端查看或停止。进程意外中断后，恢复命令重新打开原主体，核对未知回执，记录中断轮次和遗漏的运行窗口。显式停止会暂停两位主体并结束该次实验。报告列出实际测到的进程时间、最大采样间隔及完整窗口是否连续观测。上表仅报告加速回放结果。

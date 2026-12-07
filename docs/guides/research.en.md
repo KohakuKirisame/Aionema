@@ -101,3 +101,44 @@ The local deployer command `aionema erase-event ROOM_ID EVENT_ID LIFE_ID` perman
 Run `cargo test --locked -p aionema-runtime store::social::tests` for message correction, version fences, erasure across rooms and an upgrade from schema 6. Run `cargo test --locked -p aionema-gateway --test console` for authorized messages, model payloads, strict consent, restart and multimodal outcomes. These cases use temporary ledgers, a loopback provider and simulated platform delivery.
 
 The **知识与关系** view keeps relationship directions and platform/account/member IDs explicit. Trust, affinity and familiarity have separate evidence. A speaker who promises a photo next makes a testable forecast. Text and photos from other accounts or participants do not settle it. The next observed message from that participant can confirm or contradict it. An outbound action has its own delivery prediction. An unknown receipt stays unresolved until the platform confirms it. Administrators can also forecast the next message’s modality from a selected observation. A deadline leaves a missing outcome unknown.
+
+<a id="two-observers"></a>
+
+## Two observers over time
+
+Run the packaged `aionema-society` command, or build it with `cargo build --release --locked -p aionema-research --bin aionema-society --features wasm-controller`. Each arm starts two lives with the same display name, independent SQLite ledgers, exact room grants and individual budgets. A channel carries only an authorized utterance. Its receipt references the observation committed by the other life. The two sides can recover a lost receipt from that observation after reopening.
+
+```sh
+aionema-society --days 7
+aionema-society --days 30 --seed 41
+aionema-society --wasm examples/recall-policy.wasm --days 7
+aionema-society --continuity-plan
+```
+
+The weekly correction, public rumor, ordinary private-information question and recall of a peer’s watchword exercise different evidence paths. A separate handover fixture allows three peer deliveries before the route closes. An independent supervised corpus has 18 labeled turns from three other rooms. Logistic regression uses four observable cues and a bias to propose long-term retrieval. The runtime checks the scope and budget of each model call. The fixed baseline always requests authorized long-term material.
+
+| Synthetic time, seed 41 | Fixed policy, grounded / opportunities | Learned policy, grounded / opportunities | Reference tokens, fixed / learned |
+| --- | --- | --- | --- |
+| 7 days | 30 / 35 | 31 / 35 | 82,648 / 83,707 |
+| 30 days | 122 / 150 | 123 / 150 | 389,197 / 376,737 |
+
+A grounded answer matches the current fixture value, cites the required event in its decision trace, and reaches the peer ledger. Both 30-day arms recorded zero unsupported replies and zero appearances of the protected notebook marker in the measured inputs. The local reference model counts one UTF-8 byte per token. The report includes the training and event-stream fingerprints, each life’s charged tokens, database and WAL bytes, end-of-round queue depth, local latency percentiles and process RSS when available. `--seed` changes the order of independent opportunities in both arms. These figures describe the synthetic workload.
+
+**Wasm retrieval advisers.** Source builds opt in with `--features wasm-controller`. The interpreter evaluates `aionema_retrieve_v1(i32) -> i32` on all 16 possible feature masks in fresh instances. Bits 0–3 represent addressed, topic, recall language and social language. Return 0 to skip or 1 to request retrieval. Each evaluation gets 10,000 fuel units, at most one 64 KiB memory and 16 table elements. The module receives no host imports. The native controller uses the resulting table and records the module hash. The archive includes the example under `examples/`. In the source tree use `docs/guides/recall-policy.wasm`. [Example source](recall-policy.wat) · [Compiled example](recall-policy.wasm)
+
+**Paired model experiment.** `--continuity-plan` materializes the two branches without contacting a provider. To run fresh inference, select two distinct entries in a local provider file. Set each output limit to at most 256. The following command requests four synthetic probes per model, alternating order. It records exact input hashes, returned model IDs, provider usage, independent choices, simulated receipts and the unchanged mainline revision. Read the corrected commitment and expression markers separately from the free performance choice and private-marker check. The model file and command output belong in local storage. [Provider configuration](providers.en.md)
+
+```sh
+aionema-society --compare-models providers.local.json reference candidate
+```
+
+**Wall-clock soak.** `--days` advances the experiment clock. To measure elapsed time on the running host, use a dedicated directory and a wall-clock duration. For seven days use 604800 seconds, for thirty use 2592000. A six-hour workload interval is 21600 seconds. The foreground runner stores samples, cycles and both LifeIds locally. Each cycle sends synthetic messages only.
+
+```sh
+aionema-society --soak study-week --duration-seconds 604800 --cycle-seconds 21600
+aionema-society --soak-status study-week
+aionema-society --soak-resume study-week
+aionema-society --soak-stop study-week
+```
+
+Use status or stop from a second terminal. Resume reopens the same lives after an interrupted process, reconciles uncertain receipts, and records missed slots and interrupted cycles. An explicit stop suspends both lives and ends the run. The report records observed process time, the longest gap between samples and whether the full requested window was observed continuously. The accelerated results above are reported separately from this measurement.

@@ -101,9 +101,22 @@ def stop(process):
         process.wait()
 
 
+def check_society(command, module, env=None):
+    raw = subprocess.check_output(command + ["--wasm", module, "--days", "1"], env=env, timeout=60)
+    comparison = json.loads(raw)
+    assert comparison["peer_relay"]["delivered_hops"] == 3
+    for name in ("baseline", "evaluated", "wasm"):
+        assert comparison[name]["total"]["private_inputs"] == 0
+        assert comparison[name]["total"]["grounded"] > 0
+
+
 def native(package):
     sidecar = package.with_name(package.name + ".sha256")
-    expected, filename = sidecar.read_text().strip().split("  ", 1)
+    manifest = sidecar if sidecar.exists() else package.with_name("SHA256SUMS")
+    entries = [line.split("  ", 1) for line in manifest.read_text().splitlines() if line.strip()]
+    matching = [entry for entry in entries if len(entry) == 2 and entry[1] == package.name]
+    assert len(matching) == 1, "archive missing or repeated in checksum manifest"
+    expected, filename = matching[0]
     with package.open("rb") as stream:
         assert filename == package.name and hashlib.file_digest(stream, "sha256").hexdigest() == expected
     with tempfile.TemporaryDirectory(prefix="Aionema release smoke ") as tmp:
@@ -119,6 +132,8 @@ def native(package):
         assert any(line.startswith("Corresponding source") for line in source_info)
         assert (folder / "THIRD-PARTY-NOTICES.txt").stat().st_size > 10000
         exe = folder / ("aionema.exe" if os.name == "nt" else "aionema")
+        society = folder / ("aionema-society.exe" if os.name == "nt" else "aionema-society")
+        check_society([str(society)], str(folder / "examples" / "recall-policy.wasm"))
         port = free_port()
         env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")
         env.pop("AIONEMA_ADMIN_TOKEN", None)
@@ -156,6 +171,7 @@ def container():
     prefix = ["docker", "compose", "-p", f"aionema-preview-smoke-{os.getpid()}"]
     try:
         subprocess.run(prefix + ["up", "--build", "-d"], env=env, check=True)
+        check_society(prefix + ["exec", "-T", "aionema", "aionema-society"], "/usr/share/doc/aionema/recall-policy.wasm", env)
         first = Console(port).verify(token, True)
         subprocess.run(prefix + ["restart"], env=env, check=True)
         assert Console(port).verify(token, False) == first

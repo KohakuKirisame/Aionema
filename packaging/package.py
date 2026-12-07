@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/KohakuKirisame/Aionema"
 VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
-BINARIES = ("aionema", "aionema-replay", "aionema-ledger", "aionema-study", "aionema-attention", "aionema-reflect")
+BINARIES = ("aionema", "aionema-replay", "aionema-ledger", "aionema-study", "aionema-attention", "aionema-reflect", "aionema-society")
 SOURCE_URL = f"{REPO}/releases/download/v{VERSION}/aionema-{VERSION}-source.tar.gz"
 
 
@@ -44,7 +44,7 @@ def revision():
 
 
 def notices(output, target=None):
-    args = ["cargo", "metadata", "--locked", "--format-version", "1"]
+    args = ["cargo", "metadata", "--all-features", "--locked", "--format-version", "1"]
     if target:
         args += ["--filter-platform", target]
     graph = json.loads(capture(*args))
@@ -125,6 +125,9 @@ def binary(output, platform, target, bin_dir):
         for binary_name in BINARIES:
             filename = binary_name + (".exe" if windows else "")
             shutil.copy2(bin_dir / filename, folder / filename)
+        (folder / "examples").mkdir()
+        for filename in ("recall-policy.wat", "recall-policy.wasm"):
+            shutil.copy2(ROOT / "docs" / "guides" / filename, folder / "examples" / filename)
         shutil.copy2(ROOT / "LICENSE", folder / "LICENSE")
         notices(folder, target)
         (folder / "SOURCE.txt").write_text(

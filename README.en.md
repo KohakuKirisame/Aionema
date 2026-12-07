@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.3** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.3) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.4** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.4) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -54,6 +54,10 @@ Give a background job the group’s old promises and recent observations. It can
 ## What travels between conversations?
 
 Tell Aster that a tide lantern marks the end of a night shift. When another group asks about it, Aster can pass on the meaning as something it heard. The topic, its relationships and the speaker’s boundaries shape that decision. The knowledge view also pairs Aster’s predictions with the messages or delivery receipts that settled them.
+
+## Two observers on the night shift
+
+The south observer passes a watchword to the north observer. Later, the other observer can explain the word from its own record of that exchange. Each life has its own ledger, channel permissions and daily budget. The society lab replays a month of synthetic shifts and compares memory retrieval against a frozen baseline. [Run the experiment](docs/guides/research.en.md#two-observers)
 
 ## Explore the preview
 

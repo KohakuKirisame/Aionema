@@ -66,3 +66,6 @@
 !/crates/aionema-gateway/tests/platforms/mod.rs
 !/docs/guides/platforms.en.md
 !/docs/guides/platforms.zh-CN.md
+!/docs/guides/recall-policy.wat
+!/docs/guides/recall-policy.wasm
+!/crates/aionema-research/tests/society_cli.rs
