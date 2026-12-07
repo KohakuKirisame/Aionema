@@ -26,6 +26,8 @@ Each profile accepts `max_output_tokens` (default 1024 per call), `timeout_secon
 
 To control reasoning on a supported model, add `"reasoning": {"effort":"low"}` to the profile. A Responses request carries that object directly. Chat Completions sends the same level as `reasoning_effort`. The decision metadata records the requested level. The service defines which levels each model supports.
 
+Deadline-based scheduling reserves input and maximum output before admitting a generation. The Responses and Gemini adapters use their provider's input-count endpoints for the complete request. A Chat Completions host can supply a verified `RequestTokenizer` for its model and message template. When the selected service cannot count the request, strictly budgeted scheduling reports the missing capability. Manual replay and the invitation study use their own explicit call limits.
+
 ## Run the synthetic conversation
 
 ```sh

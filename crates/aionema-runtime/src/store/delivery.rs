@@ -7,6 +7,7 @@ pub struct Lease {
     life: LifeId,
     instance: Uuid,
     generation: i64,
+    pub(super) started_monotonic: u64,
 }
 
 impl Lease {
@@ -47,18 +48,25 @@ impl Ledger {
                     |r| r.get(0),
                 )
                 .optional()?;
+            state.activity.lease_elapsed_ms = 0;
             Ok((
                 Lease {
                     life: state.birth().life_id,
                     instance,
                     generation: generation.ok_or(StoreError::Lease)?,
+                    started_monotonic: clock.monotonic_ms(),
                 },
                 true,
             ))
         })
     }
 
-    fn permit(tx: &Transaction<'_>, state: &Snapshot, lease: &Lease, at: i64) -> Result<()> {
+    pub(super) fn permit(
+        tx: &Transaction<'_>,
+        state: &Snapshot,
+        lease: &Lease,
+        at: i64,
+    ) -> Result<()> {
         state.active()?;
         let valid: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM life WHERE holder=?1 AND generation=?2 AND expires>?3)",
@@ -110,6 +118,9 @@ impl Ledger {
             let Some(queued) = state.subject.outbox.remove(id) else {
                 return Ok((None, false));
             };
+            if let Some(a) = &mut state.attention {
+                a.claimed_for_delivery(id);
+            }
             if let Some((stage, evidence)) = state.subject.block_delivery(&queued, at) {
                 state.subject.log(at, id, stage, evidence);
                 Self::record_delivery(tx, id, &DeliveryStatus::Suppressed)?;

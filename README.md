@@ -47,6 +47,12 @@ Aionema is an independent Rust platform for digital life research. If the same d
 
 Give five branches of one checkpoint the same invitation. Hide the experience of being laughed at, the attitude it formed, or an unrelated memory of equal length. Follow each fresh choice to the evidence the model could actually see.
 
+## 还来得及开口吗？ · Is there still time to reply?
+
+群友追问星图时，两句话可以合成一次机会。如果有人先作答，或提问已被撤回，排队中的回复就会失效。直接邀请也允许 Aster 选择沉默。用同一段合成群聊，可以比较只看点名、逐批判断和按承诺提名。
+
+A follow-up about the chart belongs to the same conversation. Aster can consider both messages together, stay quiet when invited, and drop a queued reply when someone else answers. Compare three attention policies on the same stream and token budget.
+
 ## 从这里开始 · Start here
 
 | 想做什么 · What brings you here? | 简体中文 | English |

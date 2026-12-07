@@ -57,4 +57,16 @@ To run the study with your configured service, use the following command. It mak
 cargo run --locked -p aionema-research --bin aionema-study -- --api providers.local.json openai > singing-report.json
 ```
 
+## Compare attention under a fixed budget
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-attention
+```
+
+The comparison replays a labeled synthetic stream from two clubs. It tries mentions only, planning every conversational batch, and nomination by a relevant promise. Follow-ups within one topic form one opportunity. All three share the same deadline, storage, hot-index, group call and unsolicited-reply limits at each of two daily online budgets. The local reference planner reads serialized UTF-8 bytes as its token vocabulary. No hosted calls are required.
+
+Read `timely_decisions` against `labeled_opportunities`, then compare deliberate silence, delivered replies, false interjections per thousand messages and P95 decision latency. The budget report includes per-conversation retained event bytes, hot topic bytes and separate online and background charges. Checkpoint payloads have their own storage quota. The storage report also measures SQLite pages, the WAL and retained research records. Physical file sizes depend on the local SQLite run.
+
+The life clock records wall time, logical revision and the active time witnessed by a live actor lease. Rest, sleep and suspension revoke the sending lease. Restarting cannot add the offline wall-clock gap to active time. Archived lives restore into suspension. Terminal retirement requires identity confirmation.
+
 [Run fresh inference with your model provider](providers.en.md)

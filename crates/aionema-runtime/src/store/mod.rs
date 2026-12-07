@@ -1,5 +1,7 @@
 //! Single-host SQLite ledger. Each database is authoritative for one native life.
 
+pub mod activity;
+pub mod attention;
 mod delivery;
 pub mod study;
 
@@ -22,6 +24,8 @@ const FORMAT: u16 = 1;
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
     Sql(#[from] rusqlite::Error),
     #[error(transparent)]
     Core(#[from] Error),
@@ -39,6 +43,8 @@ pub enum StoreError {
     Lease,
     #[error("research access denied: {0}")]
     Research(&'static str),
+    #[error("budget constraint: {0}")]
+    Budget(&'static str),
     #[error("the revision changed during inference")]
     Stale,
 }
@@ -50,7 +56,11 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 pub enum Lifecycle {
     Staged,
     Active,
+    Resting,
+    Sleeping,
     Suspended,
+    Archived,
+    Terminated,
 }
 
 /// A versioned operator view of the committed subject, separate from the sending lease.
@@ -61,6 +71,10 @@ pub struct Snapshot {
     committed_at: i64,
     lifecycle: Lifecycle,
     subject: Subject,
+    #[serde(default)]
+    activity: activity::ActivityState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attention: Option<attention::Attention>,
 }
 
 impl Snapshot {
@@ -157,6 +171,8 @@ impl Ledger {
             committed_at: at,
             lifecycle: Lifecycle::Staged,
             subject,
+            activity: activity::ActivityState::default(),
+            attention: None,
         };
         tx.execute(
             "INSERT INTO life (singleton, snapshot, wall_floor) VALUES (1, ?1, ?2)",
@@ -230,6 +246,25 @@ impl Ledger {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let snapshot = Self::read(&tx)?;
+        if let Some(policy) = &snapshot.attention {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM checkpoints WHERE revision=?1)",
+                [snapshot.revision],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                let bytes: u64 = tx.query_row(
+                    "SELECT length(CAST(snapshot AS BLOB)) FROM life",
+                    [],
+                    attention::unsigned_count,
+                )?;
+                if attention::checkpoint_bytes(&tx)?.saturating_add(bytes)
+                    > policy.checkpoint_limit()
+                {
+                    return Err(StoreError::Budget("checkpoint storage quota"));
+                }
+            }
+        }
         tx.execute(
             "INSERT OR IGNORE INTO checkpoints SELECT ?1,snapshot FROM life",
             [snapshot.revision],
@@ -299,25 +334,54 @@ impl Ledger {
     }
 
     pub fn transition(&mut self, next: Lifecycle, clock: &impl Clock) -> Result<()> {
-        let operation = match next {
-            Lifecycle::Staged => "stage",
-            Lifecycle::Active => "activate",
-            Lifecycle::Suspended => "suspend",
-        };
-        self.change(clock, operation, |tx, state, at| {
-            match (state.lifecycle, next) {
-                (Lifecycle::Staged | Lifecycle::Suspended, Lifecycle::Active) => {}
-                (Lifecycle::Active, Lifecycle::Suspended) => {
-                    state.subject.cancel_work(at);
-                    tx.execute("UPDATE research_sessions SET active=0 WHERE active=1", [])?;
-                    tx.execute("UPDATE life SET holder=NULL, expires=NULL", [])?;
-                }
-                (current, target) if current == target => return Ok(((), false)),
-                _ => return Err(StoreError::Inactive),
-            }
-            state.lifecycle = next;
-            Ok(((), true))
+        if next == Lifecycle::Terminated {
+            return Err(StoreError::Inactive);
+        }
+        self.change(clock, next.operation(), |tx, state, at| {
+            let changed = Self::move_life(tx, state, next, at)?;
+            Ok(((), changed))
         })
+    }
+
+    /// Terminal retirement requires the identity being retired as confirmation.
+    pub fn terminate(&mut self, expected: LifeId, clock: &impl Clock) -> Result<()> {
+        self.change(clock, "terminate", |tx, state, at| {
+            if state.birth().life_id != expected {
+                return Err(StoreError::Inactive);
+            }
+            let changed = Self::move_life(tx, state, Lifecycle::Terminated, at)?;
+            Ok(((), changed))
+        })
+    }
+
+    fn move_life(
+        tx: &Transaction<'_>,
+        state: &mut Snapshot,
+        next: Lifecycle,
+        at: i64,
+    ) -> Result<bool> {
+        use Lifecycle::*;
+        if state.lifecycle == next {
+            return Ok(false);
+        }
+        match (state.lifecycle, next) {
+            (Staged | Resting | Sleeping | Suspended, Active)
+            | (Active, Resting | Sleeping | Suspended | Archived)
+            | (Resting | Sleeping | Archived, Suspended)
+            | (Suspended, Archived | Terminated)
+            | (Archived, Terminated) => {}
+            _ => return Err(StoreError::Inactive),
+        }
+        if next != Active {
+            if let Some(attention) = &mut state.attention {
+                attention.stop(&mut state.subject, at);
+            }
+            state.subject.cancel_work(at);
+            tx.execute("UPDATE research_sessions SET active=0 WHERE active=1", [])?;
+            tx.execute("UPDATE life SET holder=NULL, expires=NULL", [])?;
+        }
+        state.lifecycle = next;
+        Ok(true)
     }
 
     pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
@@ -327,7 +391,11 @@ impl Ledger {
                 super::EventKind::Statement { replaces, .. } => replaces.clone(),
                 _ => None,
             };
-            let changed = state.subject.observe(event, &Timestamp(at))?;
+            let changed = if let Some(attention) = &mut state.attention {
+                attention.observe(&mut state.subject, event, at)?
+            } else {
+                state.subject.observe(event, &Timestamp(at))?
+            };
             if changed {
                 if let Some(old) = superseded {
                     study::invalidate(tx, &old)?;
@@ -348,13 +416,16 @@ impl Ledger {
     /// Run inference outside the writer transaction. The state owner validates its result at commit.
     pub fn decide(&mut self, id: &str, clock: &impl Clock, model: &mut impl Model) -> Result<()> {
         let mut base = self.snapshot()?;
+        if base.attention.is_some() {
+            return self.decide_scheduled(id, clock, model);
+        }
         base.active()?;
         base.check_time(clock.now())?;
         if !base.subject.pending.contains(id) {
             return Ok(());
         }
         base.subject.decide(id, clock, model)?;
-        self.change(clock, "decision", |_, state, at| {
+        self.change(clock, "decision", |tx, state, at| {
             state.active()?;
             if state.revision != base.revision {
                 return Err(StoreError::Stale);
@@ -367,6 +438,17 @@ impl Ledger {
                 }
             }
             state.subject = base.subject;
+            if state.trace().last().is_some_and(|t| {
+                matches!(
+                    t.stage,
+                    crate::Stage::Decision {
+                        choice: crate::Choice::Rest,
+                        ..
+                    }
+                )
+            }) {
+                Self::move_life(tx, state, Lifecycle::Resting, at)?;
+            }
             Ok(((), true))
         })
     }

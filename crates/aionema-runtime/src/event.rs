@@ -22,6 +22,13 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum EventKind {
+    Chat,
+    FollowUp {
+        question: String,
+    },
+    Withdraw {
+        question: String,
+    },
     Statement {
         key: String,
         replaces: Option<String>,
@@ -39,6 +46,13 @@ pub enum EventKind {
 
 pub trait Clock {
     fn now(&self) -> i64;
+
+    /// A process-local monotonic counter for measuring a live actor's active span.
+    fn monotonic_ms(&self) -> u64 {
+        use std::{sync::OnceLock, time::Instant};
+        static ORIGIN: OnceLock<Instant> = OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,12 +68,15 @@ pub struct Context {
     pub fact: Option<Fact>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dispositions: Vec<TraitView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Event>,
 }
 
 impl Context {
     pub fn evidence(&self) -> Vec<String> {
         let mut ids = vec![self.question.id.clone()];
         ids.extend(self.fact.iter().map(|f| f.event.clone()));
+        ids.extend(self.related.iter().map(|e| e.id.clone()));
         for id in self.dispositions.iter().flat_map(|t| &t.evidence) {
             if !ids.contains(id) {
                 ids.push(id.clone());
@@ -103,7 +120,19 @@ pub struct ModelCall {
     pub usage: TokenUsage,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenQuote {
+    pub input: u64,
+    pub max_output: u64,
+}
+
 pub trait Model {
+    /// Count the complete model-specific input and reserve the maximum output.
+    /// Strictly budgeted calls require a verified counter for the selected backend.
+    fn token_quote(&self, _input: &Context) -> Result<TokenQuote, String> {
+        Err("no exact token counter configured for this model".into())
+    }
+
     fn decide(&mut self, input: &Context) -> Result<Choice, String>;
 
     fn decide_with_metadata(
@@ -145,6 +174,15 @@ pub trait SimulatedSender: Sender {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "stage", content = "detail")]
 pub enum Stage {
+    Topic {
+        reason: String,
+        version: u64,
+        ready_at: i64,
+        deadline: i64,
+    },
+    Coalesced,
+    Withdrawn,
+    Budget(String),
     Cancelled,
     Dispatching,
     Observed,

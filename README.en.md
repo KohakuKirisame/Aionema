@@ -29,6 +29,10 @@ These are the beginnings of a research question. If the same digital mind had li
 
 Aster likes to sing in private. Once, a crowd laughed. Ask it to sing again, this time in public. Five isolated branches let you hide the experience, the attitude it formed, both, or an unrelated memory. Compare fresh choices against the intact checkpoint. Each branch has its own record, and Aster’s original life keeps its history.
 
+## A moment to speak
+
+Two people ask about the same chart. Aster gets one opportunity to consider both messages. A later answer or withdrawal can close it before the reply goes out. On a quiet tick, Aster can pursue an interest grounded in its own history, rest, or stay quiet. Three native policies let you measure what reaches it in time under the same budget.
+
 ## Explore the preview
 
 **Chat companion guide** — Meet Aster in the synthetic group and give its memories a database you can open again. [Start with the conversation](docs/guides/chat.en.md)

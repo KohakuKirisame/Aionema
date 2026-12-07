@@ -76,6 +76,14 @@ impl Character {
             .map(RatedTrait::view)
     }
 
+    pub fn in_scope(&self, scope: &Scope) -> Vec<TraitView> {
+        self.traits
+            .iter()
+            .filter(|t| t.scope == *scope && !t.contributions.is_empty())
+            .map(RatedTrait::view)
+            .collect()
+    }
+
     pub fn about(&self, scope: &Scope, target: &str) -> Vec<TraitView> {
         self.traits
             .iter()

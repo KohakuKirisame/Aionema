@@ -7,6 +7,7 @@ pub use aionema_memory::SourceKind;
 pub use event::*;
 
 use aionema_life::character::{Appraisal, Character, TraitView};
+use aionema_life::motivation::Motivation;
 use aionema_life::{Birth, BirthProfile, Scope};
 use aionema_memory::{Fact, Memory, MemoryError};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,12 @@ pub enum Error {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Queued {
     #[serde(default)]
+    decision_cursor: usize,
+    #[serde(default)]
+    related: Vec<String>,
+    #[serde(default)]
+    deadline: Option<i64>,
+    #[serde(default)]
     dispositions: Vec<TraitView>,
     action: Action,
     evidence: Vec<String>,
@@ -52,6 +59,8 @@ pub struct Subject {
     memory: Memory,
     #[serde(default)]
     character: Character,
+    #[serde(default)]
+    motivation: Motivation,
     events: BTreeMap<String, Event>,
     pending: BTreeSet<String>,
     outbox: BTreeMap<String, Queued>,
@@ -66,6 +75,7 @@ impl Subject {
             gate,
             memory: Memory::default(),
             character: Character::default(),
+            motivation: Motivation::default(),
             events: BTreeMap::new(),
             pending: BTreeSet::new(),
             outbox: BTreeMap::new(),
@@ -124,6 +134,10 @@ impl Subject {
     /// The adapter authenticates platform, account and speaker before delivery.
     /// Identical redelivery is a no-op. A reused ID with different content is rejected.
     pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool, Error> {
+        self.ingest(event, clock, true)
+    }
+
+    fn ingest(&mut self, event: Event, clock: &impl Clock, nominate: bool) -> Result<bool, Error> {
         let at = clock.now();
         self.check_time(at)?;
         if event.version != EVENT_VERSION {
@@ -142,7 +156,10 @@ impl Subject {
         let empty_ref = match &event.kind {
             EventKind::Statement { key, .. } => key.trim().is_empty(),
             EventKind::Question { key, .. } => key.as_ref().is_some_and(|s| s.trim().is_empty()),
-            EventKind::Answer { question } => question.trim().is_empty(),
+            EventKind::Answer { question }
+            | EventKind::FollowUp { question }
+            | EventKind::Withdraw { question } => question.trim().is_empty(),
+            EventKind::Chat => false,
         };
         if event.id.trim().is_empty()
             || event.speaker.trim().is_empty()
@@ -152,6 +169,18 @@ impl Subject {
             return Err(Error::InvalidEvent);
         }
 
+        if let EventKind::Withdraw { question } = &event.kind {
+            if !self.event(question).is_some_and(|target| {
+                target.scope == event.scope
+                    && target.speaker == event.speaker
+                    && matches!(
+                        target.kind,
+                        EventKind::Question { .. } | EventKind::Chat | EventKind::FollowUp { .. }
+                    )
+            }) {
+                return Err(Error::InvalidEvent);
+            }
+        }
         let id = event.id.clone();
         let mut nomination = None;
         match &event.kind {
@@ -176,13 +205,14 @@ impl Subject {
                 )?;
                 if let Some(id) = replaces {
                     self.character.withdraw(&event.scope, id);
+                    self.motivation.withdraw(&event.scope, id);
                 }
             }
             EventKind::Question {
                 key,
                 addressed,
                 deadline,
-            } => {
+            } if nominate => {
                 let fact = match self.gate {
                     Gate::MentionsOnly => None,
                     Gate::Relevant => key
@@ -201,7 +231,7 @@ impl Subject {
                 };
                 nomination = Some((stage, evidence));
             }
-            EventKind::Answer { .. } => {}
+            _ => {}
         }
         self.events.insert(id.clone(), event);
         self.log(at, &id, Stage::Observed, vec![id.clone()]);
@@ -213,18 +243,18 @@ impl Subject {
 
     fn context(&self, id: &str, at: i64) -> Context {
         let question = &self.events[id];
-        let EventKind::Question { key, .. } = &question.kind else {
-            unreachable!("only questions can be nominated")
+        let key = match &question.kind {
+            EventKind::Question { key, .. } => key.as_ref(),
+            _ => None,
         };
         let fact = key
-            .as_ref()
             .and_then(|k| self.memory.as_of(&question.scope, k, at, at))
             .cloned();
         let dispositions = key
-            .as_ref()
             .map(|key| self.character.about(&question.scope, key))
             .unwrap_or_default();
         Context {
+            related: vec![],
             dispositions,
             question: question.clone(),
             fact,
@@ -233,6 +263,12 @@ impl Subject {
 
     fn closed(&self, id: &str, at: i64) -> Option<(Stage, Vec<String>)> {
         let event = &self.events[id];
+        if let Some(retraction) = self.events.values().find(|e| {
+            e.scope == event.scope
+                && matches!(&e.kind,EventKind::Withdraw{question} if question==id)
+        }) {
+            return Some((Stage::Withdrawn, vec![id.into(), retraction.id.clone()]));
+        }
         if let Some(answer) = self.events.values().find(|e| {
             e.scope == event.scope
                 && matches!(&e.kind, EventKind::Answer { question } if question == id)
@@ -278,23 +314,48 @@ impl Subject {
             self.log(finished, id, Stage::EvidenceChanged, evidence);
             return Ok(());
         }
+        self.record_choice(
+            id,
+            finished,
+            context,
+            (choice, model_call),
+            input_bytes,
+            None,
+        );
+        Ok(())
+    }
+
+    fn record_choice(
+        &mut self,
+        id: &str,
+        at: i64,
+        context: Context,
+        decision: (Choice, Option<ModelCall>),
+        input_bytes: usize,
+        deadline: Option<i64>,
+    ) {
+        let (choice, model_call) = decision;
+        let evidence = context.evidence();
         if let Choice::Reply(text) = &choice {
             self.outbox.insert(
                 id.to_owned(),
                 Queued {
+                    decision_cursor: self.trace.len(),
                     action: Action {
                         life_id: self.birth.life_id,
-                        question: id.to_owned(),
+                        question: id.into(),
                         scope: context.question.scope,
                         text: text.clone(),
                     },
-                    evidence: evidence.clone(),
                     dispositions: context.dispositions,
+                    related: context.related.into_iter().map(|e| e.id).collect(),
+                    evidence: evidence.clone(),
+                    deadline,
                 },
             );
         }
         self.log(
-            finished,
+            at,
             id,
             Stage::Decision {
                 choice,
@@ -303,7 +364,6 @@ impl Subject {
             },
             evidence,
         );
-        Ok(())
     }
 
     fn block_delivery(&self, queued: &Queued, at: i64) -> Option<(Stage, Vec<String>)> {
@@ -314,7 +374,40 @@ impl Subject {
         if !self.grant(&queued.action.scope).is_some_and(|g| g.can_send) {
             return Some((Stage::SendDenied, queued.evidence.clone()));
         }
-        let context = self.context(id, at);
+        if queued.deadline.is_some_and(|end| at >= end) {
+            return Some((Stage::Expired, queued.evidence.clone()));
+        }
+        if queued.deadline.is_some() {
+            for event in self
+                .trace
+                .iter()
+                .skip(queued.decision_cursor)
+                .filter(|t| t.stage == Stage::Observed)
+                .filter_map(|t| self.event(&t.event))
+            {
+                if event.scope != queued.action.scope {
+                    continue;
+                }
+                let refers =
+                    |target: &str| target == id || queued.related.iter().any(|e| e == target);
+                let stage = match &event.kind {
+                    EventKind::Answer { question } if refers(question) => Stage::Answered,
+                    EventKind::Withdraw { question } if refers(question) => Stage::Withdrawn,
+                    EventKind::FollowUp { question } if refers(question) => Stage::EvidenceChanged,
+                    EventKind::Question { .. } if event.scope.topic.is_some() => {
+                        Stage::EvidenceChanged
+                    }
+                    _ => continue,
+                };
+                return Some((stage, vec![id.clone(), event.id.clone()]));
+            }
+        }
+        let mut context = self.context(id, at);
+        context.related = queued
+            .related
+            .iter()
+            .filter_map(|id| self.event(id).cloned())
+            .collect();
         let current = context.evidence();
         (current != queued.evidence || context.dispositions != queued.dispositions)
             .then_some((Stage::EvidenceChanged, current))

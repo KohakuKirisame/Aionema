@@ -3,7 +3,7 @@
 mod wire;
 
 use crate::store::study::{StudyChoice, StudyInput, StudyModel};
-use crate::{Choice, Context, Model, ModelCall};
+use crate::{Choice, Context, Model, ModelCall, TokenQuote};
 use aionema_life::Scope;
 use reqwest::blocking::Client;
 use reqwest::header::{AUTHORIZATION, HeaderName, HeaderValue};
@@ -193,6 +193,11 @@ impl Profile {
     }
 }
 
+/// A tokenizer verified for this model and its provider's complete message template.
+pub trait RequestTokenizer: Send + Sync {
+    fn count(&self, model: &str, request: &serde_json::Value) -> Result<u64, String>;
+}
+
 /// A networked decision provider. Only an authorized Context crosses this boundary.
 pub struct ApiModel {
     label: String,
@@ -201,6 +206,7 @@ pub struct ApiModel {
     auth: Option<(HeaderName, HeaderValue)>,
     scopes: Vec<Scope>,
     client: Client,
+    tokenizer: Option<Box<dyn RequestTokenizer>>,
 }
 
 impl Profiles {
@@ -269,17 +275,30 @@ impl ApiModel {
             auth,
             scopes,
             client,
+            tokenizer: None,
         })
     }
 
-    pub fn infer(&self, context: &Context) -> Result<(Choice, ModelCall), ProviderError> {
+    pub fn with_tokenizer(mut self, tokenizer: impl RequestTokenizer + 'static) -> Self {
+        self.tokenizer = Some(Box::new(tokenizer));
+        self
+    }
+
+    fn authorize_context(&self, context: &Context) -> Result<(), ProviderError> {
         let scope = &context.question.scope;
         if !self.scopes.contains(scope)
             || context.fact.as_ref().is_some_and(|f| f.scope != *scope)
             || context.dispositions.iter().any(|t| t.scope != *scope)
+            || context.related.iter().any(|e| e.scope != *scope)
         {
             return Err(ProviderError::Scope);
         }
+        Ok(())
+    }
+
+    pub fn infer(&self, context: &Context) -> Result<(Choice, ModelCall), ProviderError> {
+        self.authorize_context(context)?;
+        let scope = &context.question.scope;
         let data = serde_json::to_string(context)
             .map_err(|_| ProviderError::Config("could not encode context"))?;
         let (answer, call) = self.generate(scope, wire::TEMPLATE, wire::INSTRUCTIONS, &data)?;
@@ -297,7 +316,12 @@ impl ApiModel {
             return Err(ProviderError::Scope);
         }
         let body = self.profile.request(instructions, data);
-        let mut request = self.client.post(self.endpoint.clone()).json(&body);
+        let response = self.post(self.endpoint.clone(), &body)?;
+        self.profile.decode(&self.label, template, &response)
+    }
+
+    fn post(&self, url: Url, body: &serde_json::Value) -> Result<serde_json::Value, ProviderError> {
+        let mut request = self.client.post(url).json(body);
         if let Some((name, value)) = &self.auth {
             request = request.header(name, value);
         }
@@ -329,11 +353,59 @@ impl ApiModel {
         }
         let response = serde_json::from_slice(&bytes)
             .map_err(|_| ProviderError::Response("expected a JSON response"))?;
-        self.profile.decode(&self.label, template, &response)
+        Ok(response)
     }
 }
 
 impl Model for ApiModel {
+    fn token_quote(&self, input: &Context) -> Result<TokenQuote, String> {
+        self.authorize_context(input).map_err(|e| e.to_string())?;
+        let data = serde_json::to_string(input).map_err(|_| "could not encode context")?;
+        let mut body = self.profile.request(wire::INSTRUCTIONS, &data);
+        let tokens = if let Some(tokenizer) = &self.tokenizer {
+            tokenizer.count(&self.profile.model, &body)?
+        } else {
+            let mut url = self.endpoint.clone();
+            let field = match self.profile.provider {
+                Provider::Openai => {
+                    url.path_segments_mut()
+                        .map_err(|_| "invalid counter path")?
+                        .push("input_tokens");
+                    let object = body.as_object_mut().unwrap();
+                    for name in ["max_output_tokens", "store", "temperature"] {
+                        object.remove(name);
+                    }
+                    "input_tokens"
+                }
+                Provider::Gemini => {
+                    let id = self
+                        .profile
+                        .model
+                        .strip_prefix("models/")
+                        .unwrap_or(&self.profile.model);
+                    url.path_segments_mut()
+                        .map_err(|_| "invalid counter path")?
+                        .pop()
+                        .push(&format!("{id}:countTokens"));
+                    body["model"] = serde_json::json!(format!("models/{id}"));
+                    body = serde_json::json!({"generateContentRequest":body});
+                    "totalTokens"
+                }
+                _ => return Err(
+                    "strict scheduling needs a verified tokenizer for this Chat Completions model"
+                        .into(),
+                ),
+            };
+            self.post(url, &body).map_err(|e| e.to_string())?[field]
+                .as_u64()
+                .ok_or("provider omitted input token count")?
+        };
+        Ok(TokenQuote {
+            input: tokens,
+            max_output: u64::from(self.profile.max_output_tokens.get()),
+        })
+    }
+
     fn decide(&mut self, input: &Context) -> Result<Choice, String> {
         self.infer(input)
             .map(|(choice, _)| choice)

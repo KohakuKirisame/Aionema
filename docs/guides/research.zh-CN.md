@@ -57,4 +57,16 @@ cargo run --locked -p aionema-research --bin aionema-study -- --dry-run
 cargo run --locked -p aionema-research --bin aionema-study -- --api providers.local.json openai > singing-report.json
 ```
 
+## 在同一笔预算下比较群聊时机
+
+```sh
+cargo run --locked -p aionema-research --bin aionema-attention
+```
+
+对照使用两个群的同一条带标签合成事件流，分别测试仅点名、逐批 Planner、按有效承诺提名。同话题的追问合成一次机会。在两档每日在线预算下，三种策略各自共用相同的时限、持久存储、热索引、群级调用和未点名回复限额。本地参考 Planner 直接以序列化 UTF-8 字节为词元，整项对照无需托管模型。
+
+先用 `timely_decisions` 和 `labeled_opportunities` 查看及时进入决策的比例，再看主动沉默、实际送达、每千条误插话和 P95 决策延迟。预算报告列出各会话保留的事件字节、热话题索引字节、在线用量与独立后台账本。检查点副本另有存储上限。存储报告还测量 SQLite 数据页、WAL 和研究记录的大小，实际文件字节随运行环境变化。
+
+生命时钟分别记录墙钟、逻辑版本与有效实例租约见证的活动时间。休息、睡眠及暂停都会撤销发送租约。重启后离线间隔不计入活动时长。归档主体须先恢复到暂停状态，终结运行须核对 LifeId。
+
 [接入自己的模型服务重新推理](providers.zh-CN.md)

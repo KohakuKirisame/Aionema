@@ -1,0 +1,687 @@
+//! Deadline-aware topic nomination and the four resource ledgers for a native host.
+
+use super::*;
+use crate::{Choice, Context, EventKind, Stage, TokenQuote};
+use aionema_life::Scope;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Policy {
+    MentionsOnly,
+    EveryBatch,
+    Relevant,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct Limits {
+    /// Canonical serialized event bytes retained by the life and each conversation.
+    pub retained_bytes: u64,
+    pub conversation_bytes: u64,
+    /// Total serialized native checkpoint bytes retained for this life.
+    pub checkpoint_bytes: u64,
+    /// Serialized hot topic entries; full observations remain in the native ledger.
+    pub hot_bytes: u64,
+    /// Complete input plus reserved output tokens.
+    pub turn_tokens: u64,
+    pub online_tokens_per_day: u64,
+    pub calls_per_group_per_day: u64,
+    pub unaddressed_replies_per_group_per_day: u64,
+    pub background_jobs_per_day: u64,
+    pub batch_ms: i64,
+    pub window_ms: i64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct GroupUse {
+    pub scope: Scope,
+    pub calls: u64,
+    pub unaddressed_replies: u64,
+}
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DayUse {
+    pub tokens: u64,
+    pub calls: u64,
+    pub background_jobs: u64,
+    pub background_ms: u64,
+    pub groups: Vec<GroupUse>,
+}
+
+fn conversation(scope: &Scope) -> Scope {
+    let mut s = scope.clone();
+    s.topic = None;
+    s
+}
+
+impl DayUse {
+    fn group(&mut self, scope: &Scope) -> &mut GroupUse {
+        let group = conversation(scope);
+        if let Some(i) = self.groups.iter().position(|g| g.scope == group) {
+            return &mut self.groups[i];
+        }
+        self.groups.push(GroupUse {
+            scope: group,
+            calls: 0,
+            unaddressed_replies: 0,
+        });
+        self.groups.last_mut().unwrap()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct Topic {
+    root: String,
+    scope: Scope,
+    members: Vec<String>,
+    version: u64,
+    ready_at: i64,
+    deadline: i64,
+    addressed: bool,
+    pending: bool,
+    claim: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct StoredScope {
+    pub scope: Scope,
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(super) struct Attention {
+    policy: Policy,
+    limits: Limits,
+    topics: Vec<Topic>,
+    retained: u64,
+    stored: Vec<StoredScope>,
+    days: BTreeMap<i64, DayUse>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct BudgetView {
+    pub policy: Policy,
+    pub limits: Limits,
+    pub by_conversation: Vec<StoredScope>,
+    pub retained_bytes: u64,
+    pub hot_bytes: u64,
+    pub days: BTreeMap<i64, DayUse>,
+}
+
+fn day(at: i64) -> i64 {
+    at.div_euclid(86_400_000)
+}
+fn size<T: Serialize>(v: &T) -> Result<u64> {
+    Ok(serde_json::to_vec(v)?.len() as u64)
+}
+
+impl Attention {
+    pub(super) fn checkpoint_limit(&self) -> u64 {
+        self.limits.checkpoint_bytes
+    }
+    fn storage(&mut self, event: &Event) -> Result<()> {
+        let bytes = size(event)?;
+        let scope = conversation(&event.scope);
+        let old = self.stored.iter().position(|s| s.scope == scope);
+        let total = self
+            .retained
+            .checked_add(bytes)
+            .ok_or(StoreError::Budget("storage overflow"))?;
+        let scoped = old
+            .map_or(0, |i| self.stored[i].bytes)
+            .checked_add(bytes)
+            .ok_or(StoreError::Budget("scope storage overflow"))?;
+        if total > self.limits.retained_bytes || scoped > self.limits.conversation_bytes {
+            return Err(StoreError::Budget("retained event quota"));
+        }
+        self.retained = total;
+        match old {
+            Some(i) => self.stored[i].bytes = scoped,
+            None => self.stored.push(StoredScope {
+                scope,
+                bytes: scoped,
+            }),
+        }
+        Ok(())
+    }
+
+    fn remove(
+        &mut self,
+        subject: &mut Subject,
+        index: usize,
+        at: i64,
+        reason: Stage,
+        trigger: Option<&str>,
+    ) {
+        let topic = self.topics.remove(index);
+        subject.outbox.remove(&topic.root);
+        let mut evidence = vec![topic.root.clone()];
+        if let Some(id) = trigger {
+            if id != topic.root {
+                evidence.push(id.into());
+            }
+        }
+        subject.log(at, &topic.root, reason, evidence);
+    }
+
+    fn expire(&mut self, subject: &mut Subject, at: i64) {
+        for i in (0..self.topics.len()).rev() {
+            if self.topics[i].deadline <= at {
+                self.remove(subject, i, at, Stage::Expired, None);
+            }
+        }
+    }
+
+    pub(super) fn stop(&mut self, subject: &mut Subject, at: i64) {
+        while !self.topics.is_empty() {
+            self.remove(subject, self.topics.len() - 1, at, Stage::Cancelled, None);
+        }
+    }
+
+    pub(super) fn observe(&mut self, subject: &mut Subject, e: Event, at: i64) -> Result<bool> {
+        if subject.event(&e.id).is_some() {
+            return Ok(subject.ingest(e, &Timestamp(at), false)?);
+        }
+        // Snapshot, topic index and the event charge are committed together by Ledger.
+        self.storage(&e)?;
+        subject.ingest(e.clone(), &Timestamp(at), false)?;
+        self.expire(subject, at);
+        let mut nomination_evidence = vec![e.id.clone()];
+        let related = |topic: &Topic, id: &str| {
+            topic.scope == e.scope && (topic.root == id || topic.members.iter().any(|m| m == id))
+        };
+        let (addressed, relevant, deadline, follow) = match &e.kind {
+            EventKind::Answer { question } | EventKind::Withdraw { question } => {
+                if let Some(i) = self.topics.iter().position(|t| related(t, question)) {
+                    let reason = if matches!(e.kind, EventKind::Answer { .. }) {
+                        Stage::Answered
+                    } else {
+                        Stage::Withdrawn
+                    };
+                    self.remove(subject, i, at, reason, Some(&e.id));
+                }
+                return Ok(true);
+            }
+            EventKind::Statement { .. } => return Ok(true),
+            EventKind::Question {
+                addressed,
+                key,
+                deadline,
+            } => {
+                let fact = if self.policy == Policy::Relevant {
+                    key.as_ref()
+                        .and_then(|k| subject.memory().as_of(&e.scope, k, at, at))
+                } else {
+                    None
+                };
+                let relevant = fact.is_some();
+                nomination_evidence.extend(fact.map(|f| f.event.clone()));
+                (*addressed, relevant, *deadline, None)
+            }
+            EventKind::FollowUp { question } => (
+                false,
+                false,
+                at.saturating_add(self.limits.window_ms),
+                Some(question.as_str()),
+            ),
+            EventKind::Chat => (false, false, at.saturating_add(self.limits.window_ms), None),
+        };
+        if deadline <= at {
+            subject.log(at, &e.id, Stage::Expired, vec![e.id.clone()]);
+            return Ok(true);
+        }
+        if matches!(e.kind, EventKind::Question { .. }) {
+            if let Some((stage, evidence)) = subject.closed(&e.id, at) {
+                subject.log(at, &e.id, stage, evidence);
+                return Ok(true);
+            }
+        }
+        let existing = self.topics.iter().position(|topic| match follow {
+            Some(id) => related(topic, id),
+            None => e.scope.topic.is_some() && e.scope == topic.scope,
+        });
+        if let Some(i) = existing {
+            let topic = &mut self.topics[i];
+            if matches!(e.kind, EventKind::Chat) && (!topic.pending || topic.claim.is_some()) {
+                return Ok(true);
+            }
+            topic.members.push(e.id.clone());
+            topic.version += 1;
+            topic.addressed |= addressed;
+            topic.deadline = topic.deadline.min(deadline);
+            topic.ready_at = topic.ready_at.min(topic.deadline - 1);
+            topic.pending = true;
+            topic.claim = None;
+            if subject.outbox.remove(&topic.root).is_some() {
+                subject.log(
+                    at,
+                    &topic.root,
+                    Stage::EvidenceChanged,
+                    vec![topic.root.clone(), e.id.clone()],
+                );
+            }
+            subject.log(
+                at,
+                &topic.root,
+                Stage::Topic {
+                    reason: "follow_up".into(),
+                    version: topic.version,
+                    ready_at: topic.ready_at,
+                    deadline: topic.deadline,
+                },
+                vec![topic.root.clone(), e.id.clone()],
+            );
+            subject.log(
+                at,
+                &e.id,
+                Stage::Coalesced,
+                vec![topic.root.clone(), e.id.clone()],
+            );
+            if self.hot_reservation()? > self.limits.hot_bytes {
+                self.remove(
+                    subject,
+                    i,
+                    at,
+                    Stage::Budget("hot_index".into()),
+                    Some(&e.id),
+                );
+            }
+            return Ok(true);
+        }
+        let eligible = match self.policy {
+            Policy::MentionsOnly => addressed,
+            Policy::EveryBatch => true,
+            Policy::Relevant => addressed || relevant,
+        };
+        if !eligible || follow.is_some() {
+            subject.log(at, &e.id, Stage::Gated, vec![e.id.clone()]);
+            return Ok(true);
+        }
+        self.topics.push(Topic {
+            root: e.id.clone(),
+            scope: e.scope,
+            members: vec![],
+            version: 1,
+            ready_at: at.saturating_add(self.limits.batch_ms).min(deadline - 1),
+            deadline,
+            addressed,
+            pending: true,
+            claim: None,
+        });
+        if self.hot_reservation()? > self.limits.hot_bytes {
+            self.remove(
+                subject,
+                self.topics.len() - 1,
+                at,
+                Stage::Budget("hot_index".into()),
+                None,
+            );
+        } else {
+            let initial = self.topics.last().unwrap();
+            let reason = if addressed {
+                "addressed"
+            } else if self.policy == Policy::Relevant {
+                "scoped_promise"
+            } else {
+                "batch"
+            };
+            subject.log(
+                at,
+                &e.id,
+                Stage::Topic {
+                    reason: reason.into(),
+                    version: initial.version,
+                    ready_at: initial.ready_at,
+                    deadline: initial.deadline,
+                },
+                nomination_evidence.clone(),
+            );
+            subject.log(at, &e.id, Stage::Nominated, nomination_evidence);
+        }
+        Ok(true)
+    }
+
+    pub(super) fn claimed_for_delivery(&mut self, id: &str) {
+        self.topics.retain(|t| t.root != id);
+    }
+
+    fn hot_reservation(&self) -> Result<u64> {
+        // A 32-character claim string replaces JSON null during inference.
+        Ok(self.hot_size()? + self.topics.iter().filter(|t| t.claim.is_none()).count() as u64 * 30)
+    }
+
+    fn hot_size(&self) -> Result<u64> {
+        self.topics.iter().map(size).sum()
+    }
+
+    fn runnable(&self, id: &str, at: i64) -> Option<&Topic> {
+        self.topics.iter().find(|t| {
+            t.root == id && t.pending && t.claim.is_none() && t.ready_at <= at && at < t.deadline
+        })
+    }
+
+    fn context(subject: &Subject, topic: &Topic, at: i64) -> Context {
+        let mut ctx = subject.context(&topic.root, at);
+        ctx.related = topic
+            .members
+            .iter()
+            .filter_map(|m| subject.event(m).cloned())
+            .collect();
+        ctx
+    }
+
+    fn reserve(&mut self, scope: &Scope, at: i64, quote: TokenQuote) -> Option<u64> {
+        let requested = quote.input.checked_add(quote.max_output)?;
+        if requested > self.limits.turn_tokens {
+            return None;
+        }
+        let daily = self.days.entry(day(at)).or_default();
+        let charged = daily.tokens.checked_add(requested)?;
+        if charged > self.limits.online_tokens_per_day {
+            return None;
+        }
+        let group = daily.group(scope);
+        if group.calls >= self.limits.calls_per_group_per_day {
+            return None;
+        }
+        group.calls += 1;
+        daily.calls += 1;
+        daily.tokens = charged;
+        Some(requested)
+    }
+
+    pub(super) fn start_background(&mut self, at: i64) -> Result<()> {
+        let usage = self.days.entry(day(at)).or_default();
+        if usage.background_jobs >= self.limits.background_jobs_per_day {
+            return Err(StoreError::Budget("background job quota"));
+        }
+        usage.background_jobs += 1;
+        Ok(())
+    }
+    pub(super) fn finish_background(&mut self, at: i64, ms: u64) {
+        self.days.entry(day(at)).or_default().background_ms += ms;
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StorageUse {
+    pub event_payload_bytes: u64,
+    pub checkpoint_bytes: u64,
+    pub trial_record_bytes: u64,
+    pub database_page_bytes: u64,
+    pub wal_bytes: u64,
+}
+
+pub(super) fn unsigned_count(row: &rusqlite::Row<'_>) -> rusqlite::Result<u64> {
+    let value: i64 = row.get(0)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, value))
+}
+
+pub(super) fn checkpoint_bytes(connection: &Connection) -> Result<u64> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(SUM(length(CAST(snapshot AS BLOB))),0) FROM checkpoints",
+        [],
+        unsigned_count,
+    )?)
+}
+
+impl Snapshot {
+    pub fn budget(&self) -> Result<Option<BudgetView>> {
+        self.attention
+            .as_ref()
+            .map(|a| {
+                Ok(BudgetView {
+                    policy: a.policy,
+                    limits: a.limits.clone(),
+                    by_conversation: a.stored.clone(),
+                    retained_bytes: a.retained,
+                    hot_bytes: a.hot_size()?,
+                    days: a.days.clone(),
+                })
+            })
+            .transpose()
+    }
+}
+
+impl Ledger {
+    pub fn storage_usage(&self) -> Result<StorageUse> {
+        let state = self.snapshot()?;
+        let event_payload_bytes = state.subject.events.values().map(size).sum::<Result<_>>()?;
+        let page_size: u64 =
+            self.connection
+                .pragma_query_value(None, "page_size", unsigned_count)?;
+        let pages: u64 = self
+            .connection
+            .pragma_query_value(None, "page_count", unsigned_count)?;
+        let trial_record_bytes = self.connection.query_row(
+            "SELECT COALESCE(SUM(length(CAST(result AS BLOB))),0) FROM research_trials",
+            [],
+            unsigned_count,
+        )?;
+        let wal_bytes = match self
+            .connection
+            .path()
+            .map(|p| std::fs::metadata(format!("{p}-wal")))
+        {
+            Some(Ok(info)) => info.len(),
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(StoreError::Io(e));
+            }
+            _ => 0,
+        };
+        Ok(StorageUse {
+            event_payload_bytes,
+            checkpoint_bytes: checkpoint_bytes(&self.connection)?,
+            trial_record_bytes,
+            database_page_bytes: page_size * pages,
+            wal_bytes,
+        })
+    }
+
+    pub fn configure_attention(
+        &mut self,
+        policy: Policy,
+        limits: Limits,
+        clock: &impl Clock,
+    ) -> Result<()> {
+        if limits.batch_ms < 0 || limits.window_ms <= 0 {
+            return Err(StoreError::Budget("invalid batching interval"));
+        }
+        self.change(clock, "configure_attention", |tx, state, at| {
+            if checkpoint_bytes(tx)? > limits.checkpoint_bytes {
+                return Err(StoreError::Budget("checkpoint quota below current usage"));
+            }
+            if !matches!(
+                state.lifecycle,
+                Lifecycle::Staged | Lifecycle::Active | Lifecycle::Suspended
+            ) {
+                return Err(StoreError::Inactive);
+            }
+            let mut a = state.attention.take().unwrap_or_else(|| Attention {
+                policy,
+                limits: limits.clone(),
+                topics: vec![],
+                retained: 0,
+                stored: vec![],
+                days: BTreeMap::new(),
+            });
+            a.stop(&mut state.subject, at);
+            state.subject.cancel_work(at);
+            a.policy = policy;
+            a.limits = limits;
+            a.retained = 0;
+            a.stored.clear();
+            for e in state.subject.events.values() {
+                a.storage(e)?;
+            }
+            state.attention = Some(a);
+            Ok(((), true))
+        })
+    }
+
+    /// The earliest eligible deadline wins, with addressed messages first at equal deadlines.
+    pub fn next_topic(&mut self, clock: &impl Clock) -> Result<Option<String>> {
+        self.change(clock, "expire_topics", |_, s, at| {
+            s.active()?;
+            let a = s
+                .attention
+                .as_mut()
+                .ok_or(StoreError::Budget("attention policy is unset"))?;
+            let count = a.topics.len();
+            a.expire(&mut s.subject, at);
+            let next = a
+                .topics
+                .iter()
+                .filter(|t| t.pending && t.claim.is_none() && t.ready_at <= at)
+                .min_by_key(|t| (t.deadline, !t.addressed, t.ready_at, &t.root))
+                .map(|t| t.root.clone());
+            Ok((next, count != a.topics.len()))
+        })
+    }
+
+    pub(super) fn decide_scheduled(
+        &mut self,
+        id: &str,
+        clock: &impl Clock,
+        model: &mut impl Model,
+    ) -> Result<()> {
+        let base = self.snapshot()?;
+        base.active()?;
+        let at = clock.now();
+        base.check_time(at)?;
+        let Some(topic) = base.attention.as_ref().and_then(|a| a.runnable(id, at)) else {
+            return Ok(());
+        };
+        let ctx = Attention::context(&base.subject, topic, at);
+        let quote = model.token_quote(&ctx).map_err(Error::Model)?;
+        let nonce = Uuid::new_v4().simple().to_string();
+        let reservation = self.change(clock, "reserve_model", |_, state, at| {
+            state.active()?;
+            let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
+            let current = a.runnable(id, at).ok_or(StoreError::Stale)?;
+            if current.version != topic.version
+                || Attention::context(&state.subject, current, at) != ctx
+            {
+                return Err(StoreError::Stale);
+            }
+            let Some(amount) = a.reserve(&ctx.question.scope, at, quote) else {
+                let i = a.topics.iter().position(|t| t.root == id).unwrap();
+                a.remove(
+                    &mut state.subject,
+                    i,
+                    at,
+                    Stage::Budget("inference".into()),
+                    None,
+                );
+                return Ok((None, true));
+            };
+            let current = a.topics.iter_mut().find(|t| t.root == id).unwrap();
+            current.claim = Some(nonce.clone());
+            Ok((Some((day(at), amount)), true))
+        })?;
+        let Some((charged_day, reserved)) = reservation else {
+            return Ok(());
+        };
+        let generated = model.decide_with_metadata(&ctx);
+        let failed = generated.as_ref().err().cloned();
+        self.change(clock, "settle_model", |tx, state, at| {
+            let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
+            let usage = generated
+                .as_ref()
+                .ok()
+                .and_then(|(_, m)| m.as_ref())
+                .map(|m| &m.usage);
+            let actual = usage.and_then(|m| m.total);
+            let components = usage.and_then(|m| m.input?.checked_add(m.output?));
+            let mismatch = usage.is_some_and(|m| {
+                m.input.is_some_and(|n| n != quote.input)
+                    || m.output.is_some_and(|n| n > quote.max_output)
+            }) || actual
+                .is_some_and(|n| n > reserved || components.is_some_and(|parts| n < parts));
+            let settlement = match (actual, components) {
+                (Some(total), Some(parts)) if mismatch => reserved.max(total).max(parts),
+                (Some(total), Some(_)) => total,
+                _ => reserved
+                    .max(actual.unwrap_or(0))
+                    .max(components.unwrap_or(0)),
+            };
+            let daily = a.days.get_mut(&charged_day).ok_or(StoreError::Stale)?;
+            daily.tokens = daily
+                .tokens
+                .saturating_sub(reserved)
+                .saturating_add(settlement);
+            let Some(i) = a
+                .topics
+                .iter()
+                .position(|t| t.root == id && t.claim.as_deref() == Some(&nonce))
+            else {
+                return Ok(((), true));
+            };
+            if state.lifecycle != Lifecycle::Active
+                || at >= a.topics[i].deadline
+                || Attention::context(&state.subject, &a.topics[i], at) != ctx
+            {
+                let reason = if at >= a.topics[i].deadline {
+                    Stage::Expired
+                } else {
+                    Stage::EvidenceChanged
+                };
+                a.remove(&mut state.subject, i, at, reason, None);
+                return Ok(((), true));
+            }
+            let Ok((choice, meta)) = generated else {
+                a.remove(
+                    &mut state.subject,
+                    i,
+                    at,
+                    Stage::Budget("inference_failed".into()),
+                    None,
+                );
+                return Ok(((), true));
+            };
+            if mismatch {
+                a.remove(
+                    &mut state.subject,
+                    i,
+                    at,
+                    Stage::Budget("meter_mismatch".into()),
+                    None,
+                );
+                return Ok(((), true));
+            }
+            let deadline = a.topics[i].deadline;
+            let addressed = a.topics[i].addressed;
+            a.topics[i].pending = false;
+            a.topics[i].claim = None;
+            let rest = choice == Choice::Rest;
+            let reply = matches!(choice, Choice::Reply(_));
+            let bytes = serde_json::to_vec(&ctx)?.len();
+            state
+                .subject
+                .record_choice(id, at, ctx, (choice, meta), bytes, Some(deadline));
+            if reply && !addressed {
+                let group = a.days.entry(day(at)).or_default().group(&topic.scope);
+                if group.unaddressed_replies >= a.limits.unaddressed_replies_per_group_per_day {
+                    a.remove(
+                        &mut state.subject,
+                        i,
+                        at,
+                        Stage::Budget("unaddressed_reply".into()),
+                        None,
+                    );
+                } else {
+                    group.unaddressed_replies += 1;
+                }
+            } else if !reply {
+                a.topics.remove(i);
+            }
+            if rest {
+                Self::move_life(tx, state, Lifecycle::Resting, at)?;
+            }
+            Ok(((), true))
+        })?;
+        if let Some(error) = failed {
+            return Err(Error::Model(error).into());
+        }
+        Ok(())
+    }
+}

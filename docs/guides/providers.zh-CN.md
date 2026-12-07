@@ -26,6 +26,8 @@ cp docs/guides/providers.example.json providers.local.json
 
 若所选模型支持推理强度，可在配置中加入 `"reasoning": {"effort":"low"}`。Responses 请求直接携带该对象，Chat Completions 用 `reasoning_effort` 传递同一档位。决策元数据记录请求的档位，各模型可用档位以服务端为准。
 
+按时限调度时，生成前会预留完整输入及最大输出的 token。Responses 与 Gemini 适配器使用相应服务的输入计数接口。Chat Completions 宿主可通过 `RequestTokenizer` 接入与实际模型及消息模板匹配的分词器。服务不能提供计数时，严格预算调度会报告这项缺口。手动回放与邀请实验使用各自明确的调用次数上限。
+
 ## 运行合成群聊
 
 ```sh

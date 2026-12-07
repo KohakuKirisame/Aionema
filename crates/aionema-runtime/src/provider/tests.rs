@@ -79,6 +79,7 @@ fn only_granted_contexts_can_reach_an_http_provider() {
         },
         fact: None,
         dispositions: Vec::new(),
+        related: Vec::new(),
     };
     assert!(matches!(model.infer(&context), Err(ProviderError::Scope)));
     context.question.scope = group;
@@ -114,4 +115,102 @@ fn response_parts_usage_and_legacy_decisions_remain_distinct() {
     let old = json!({"stage":"decision","detail":{"choice":"decline","input_bytes":16}});
     let parsed: Stage = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), old);
+}
+
+#[test]
+fn budget_quotes_count_the_authorized_full_payload_with_the_selected_protocol() {
+    use crate::Model;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    for (provider, path, field) in [
+        ("openai", "/v1/responses/input_tokens", "input_tokens"),
+        ("gemini", "/v1/models/test-model:countTokens", "totalTokens"),
+    ] {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/v1", server.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line, format!("POST {path} HTTP/1.1\r\n"));
+            let mut length = 0;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    if k.eq_ignore_ascii_case("content-length") {
+                        length = v.trim().parse::<usize>().unwrap();
+                    }
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            if provider == "openai" {
+                assert!(body["instructions"].is_string());
+                assert_eq!(body["model"], "test-model");
+                assert!(body["input"].as_str().unwrap().contains("Will you sing?"));
+                assert!(body.get("store").is_none());
+            } else {
+                let b = &body["generateContentRequest"];
+                assert_eq!(b["model"], "models/test-model");
+                assert!(b["systemInstruction"]["parts"][0]["text"].is_string());
+                assert!(
+                    b["contents"][0]["parts"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Will you sing?")
+                );
+            }
+            let response = json!({field:42}).to_string();
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+        });
+        let mut p = profile(provider);
+        p.base_url = Some(base);
+        p.api_key_env = Some("TEST_TOKEN".into());
+        let scope = Scope {
+            platform: "fixture".into(),
+            account: "one".into(),
+            audience: Audience::Group,
+            conversation: "room".into(),
+            topic: None,
+        };
+        let model = ApiModel::connect("fixture", p, vec![scope.clone()], |_| {
+            Some("test-key".into())
+        })
+        .unwrap();
+        let ctx = Context {
+            question: Event {
+                version: 1,
+                id: "ask".into(),
+                scope,
+                speaker: "mira".into(),
+                platform_time: Some(1),
+                text: "Will you sing?".into(),
+                kind: EventKind::Question {
+                    key: None,
+                    addressed: true,
+                    deadline: 10,
+                },
+            },
+            fact: None,
+            dispositions: Vec::new(),
+            related: Vec::new(),
+        };
+        assert_eq!(
+            model.token_quote(&ctx).unwrap(),
+            TokenQuote {
+                input: 42,
+                max_output: 1024
+            }
+        );
+        worker.join().unwrap();
+    }
 }

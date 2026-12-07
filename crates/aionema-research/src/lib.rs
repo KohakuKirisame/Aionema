@@ -1,5 +1,6 @@
 //! Offline experiments with native observations, a controlled clock and a simulated sender.
 
+pub mod attention;
 pub mod singing;
 pub mod star_chart;
 
@@ -27,6 +28,9 @@ impl ManualClock {
     }
 }
 impl Clock for ManualClock {
+    fn monotonic_ms(&self) -> u64 {
+        self.0.max(0) as u64
+    }
     fn now(&self) -> i64 {
         self.0
     }
