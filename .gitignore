@@ -100,3 +100,8 @@
 !/assets/screens/room-learning.png
 !/crates/aionema-migration/tests/continuity_cli.rs
 !/assets/screens/continuity.png
+!/docs/guides/ethos.zh-CN.md
+!/docs/guides/ethos.en.md
+!/crates/aionema-gateway/tests/ethos/
+!/crates/aionema-gateway/tests/ethos/mod.rs
+!/assets/screens/ethos-probe.png

@@ -1131,3 +1131,6 @@ fn social_predictions_require_observed_modalities_and_confirmed_receipts() {
                 && r["scores"]["trust"] == 2)
     );
 }
+
+#[cfg(feature = "ethos5m")]
+mod ethos;

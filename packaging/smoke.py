@@ -5,6 +5,8 @@ import base64
 import http.cookiejar
 import hashlib
 import json
+import math
+import struct
 import os
 from pathlib import Path
 import signal
@@ -318,6 +320,63 @@ def check_continuity(host, importer, root):
             stop(process)
 
 
+def check_ethos(binary, root):
+    """Exercise the shipped FP32 executable with temporary synthetic tensors."""
+    def call(*args, ok=True):
+        result = subprocess.run([binary, *args], capture_output=True, text=True, timeout=30)
+        assert (result.returncode == 0) == ok, (args[0], result.stderr)
+        return json.loads(result.stdout) if ok else None
+
+    model = root / "synthetic-ethos"
+    model.mkdir()
+    abi = call("describe")
+    assert len(abi["parameters"]) == 46 and abi["parameter_count"] == 5018404
+    assert abi["state_bytes_fp32"] == 69632
+
+    def tensors(path, rows):
+        header, payload = {}, bytearray()
+        for name, shape in rows:
+            start = len(payload)
+            payload.extend(bytes(4 * math.prod(shape)))
+            if name == "action_type.bias":
+                struct.pack_into("<f", payload, start+4, 0.25)
+            if name == "projection":
+                struct.pack_into("<f", payload, start, 1.0)
+            header[name] = {"shape":shape, "dtype":"F32", "data_offsets":[start,len(payload)]}
+        encoded = json.dumps(header,separators=(",",":")).encode()
+        encoded += b" " * (-len(encoded) % 8)
+        with path.open("wb") as target:
+            target.write(struct.pack("<Q",len(encoded)))
+            target.write(encoded)
+            target.write(payload)
+        with path.open("rb") as source:
+            return hashlib.file_digest(source,"sha256").hexdigest()
+
+    weights = tensors(model/"model.safetensors", [(r["name"],r["shape"]) for r in abi["parameters"]])
+    projection = tensors(model/"memory_projection.safetensors", [("projection",[384,64])])
+    manifest = {"model_id":"synthetic-release-check","architecture":abi["architecture"],
+        "parameter_count":abi["parameter_count"],"state_shapes":abi["state_shapes"],"state_schema":"ethos-state-v1",
+        "feature_schema":"ethos-event-v1","action_schema":"ethos-action-v1","dtype":{"weights":"float32","state":"float32"},
+        "artifacts":{"model.safetensors":weights,"memory_projection.safetensors":projection}}
+    (model/"manifest.json").write_text(json.dumps(manifest))
+    assert call("inspect",model)["model"]["model_sha256"] == weights
+    selection = root / "memories.json"
+    selection.write_text(json.dumps({"vectors":[[1]+[0]*383]}))
+    projected = call("project",model,selection)
+    assert projected["projection_sha256"] == projection and projected["memory"] == [1]+[0]*63
+    request = call("example")
+    req, saved = root/"shadow.json", root/"shadow-checkpoint.json"
+    req.write_text(json.dumps(request))
+    first = call("replay",model,req,"--save",saved)
+    assert first["heads"]["scores"] == [0,0.25] and first["ranks"][-1]["best"] == 1
+    assert first["checkpoint"]["sequence"] == 1
+    repeated = call("replay",model,req,"--resume",saved)
+    assert repeated["checkpoint"] == first["checkpoint"]
+    request["scope"]["conversation"] = "Other room"
+    req.write_text(json.dumps(request))
+    call("replay",model,req,"--resume",saved,ok=False)
+
+
 def native(package):
     sidecar = package.with_name(package.name + ".sha256")
     manifest = sidecar if sidecar.exists() else package.with_name("SHA256SUMS")
@@ -344,6 +403,8 @@ def native(package):
         importer = folder / ("aionema-import.exe" if os.name == "nt" else "aionema-import")
         assert "aionema-import plan" in subprocess.check_output([importer, "--help"], text=True)
         check_society([str(society)], str(folder / "examples" / "recall-policy.wasm"))
+        ethos = folder / ("aionema-ethos.exe" if os.name == "nt" else "aionema-ethos")
+        check_ethos(ethos, tmp)
         check_continuity(exe, importer, tmp)
         port = free_port()
         env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")
@@ -404,6 +465,8 @@ def container():
     prefix = ["docker", "compose", "-p", f"aionema-preview-smoke-{os.getpid()}"]
     try:
         subprocess.run(prefix + ["up", "--build", "-d"], env=env, check=True)
+        ethos = subprocess.check_output(prefix + ["exec","-T","aionema","aionema-ethos","describe"],env=env)
+        assert json.loads(ethos)["parameter_count"] == 5018404
         check_society(prefix + ["exec", "-T", "aionema", "aionema-society"], "/usr/share/doc/aionema/recall-policy.wasm", env)
         first = Console(port).verify(token, True)
         subprocess.run(prefix + ["restart"], env=env, check=True)

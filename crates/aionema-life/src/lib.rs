@@ -1,6 +1,8 @@
 //! Native identity, birth provenance and the subject's conversation boundaries.
 
 pub mod character;
+#[cfg(feature = "ethos5m")]
+pub mod ethos;
 pub mod motivation;
 pub mod persona;
 pub mod social;

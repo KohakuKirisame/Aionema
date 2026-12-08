@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
   AIONEMA_BUILD_REVISION: ${{ github.sha }}
-  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.9/aionema-0.1.0-alpha.9-source.tar.gz
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.10/aionema-0.1.0-alpha.10-source.tar.gz
 
 jobs:
   native:
@@ -40,13 +40,17 @@ jobs:
       - name: Install workspace toolchain
         run: rustup toolchain install 1.85.0 --profile minimal
       - name: Build native binaries
-        run: cargo +1.85.0 build --release --locked --workspace --bins --features aionema-research/wasm-controller --target ${{ matrix.target }}
+        run: cargo +1.85.0 build --release --locked --workspace --bins --features aionema-research/wasm-controller,aionema-research/ethos5m,aionema-gateway/ethos5m --target ${{ matrix.target }}
       - name: Verify console, sharing, reflection and platform contracts on loopback
         run: >-
           cargo +1.85.0 test --release --locked -p aionema-gateway
-          --test console --target ${{ matrix.target }}
+          --features ethos5m --test console --target ${{ matrix.target }}
       - name: Verify the offline importer against pinned exporter fixtures
         run: cargo +1.85.0 test --release --locked -p aionema-migration --test file_import --test instance_backup --test continuity_cli --target ${{ matrix.target }}
+      - name: Verify the optional native personality backend
+        run: >-
+          cargo +1.85.0 test --release --locked -p aionema-life -p aionema-runtime
+          --features ethos5m --target ${{ matrix.target }} ethos
       - name: Assemble archive with corresponding-source link and license notices
         env:
           RUSTUP_TOOLCHAIN: 1.85.0
@@ -80,7 +84,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/offline-source"
           tar -xzf dist/*-source.tar.gz -C "$RUNNER_TEMP/offline-source"
           cd "$RUNNER_TEMP"/offline-source/*-source
-          CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo +1.85.0 build --offline --locked --release --workspace --bins --features aionema-research/wasm-controller
+          CARGO_HOME="$RUNNER_TEMP/empty-cargo" cargo +1.85.0 build --offline --locked --release --workspace --bins --features aionema-research/wasm-controller,aionema-research/ethos5m,aionema-gateway/ethos5m
           ./target/release/aionema --version
           ./target/release/aionema-society --continuity-plan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

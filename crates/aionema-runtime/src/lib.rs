@@ -6,6 +6,8 @@ pub mod social;
 pub use aionema_memory::learning::{
     Basis as LearningBasis, Hint, Kind as LearnedKind, Learned, MediaRef,
 };
+#[cfg(feature = "ethos5m")]
+pub mod ethos;
 pub mod provider;
 pub mod retrieval;
 pub mod store;

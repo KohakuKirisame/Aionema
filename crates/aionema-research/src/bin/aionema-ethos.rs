@@ -1,0 +1,145 @@
+//! Local shadow inference for a pinned, frozen Ethos-5M model.
+use aionema_life::ethos::{MAX_CANDIDATES, PARAMETER_COUNT, PARAMETERS, assets};
+use aionema_runtime::ethos::{Checkpoint, Request, replay};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const CHECKPOINT_LIMIT: u64 = 128 * 1024 * 1024;
+const HELP: &str = "aionema-ethos describe\naionema-ethos example\naionema-ethos inspect BUNDLE\naionema-ethos verify-text-assets BUNDLE\naionema-ethos project BUNDLE INPUT.json\naionema-ethos replay BUNDLE REQUEST.json [--resume CHECKPOINT.json] [--save NEW_CHECKPOINT.json]";
+
+fn read<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() || file.metadata()?.len() > limit {
+        return Err("input must be a regular file within the size limit".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err("input exceeds the size limit".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+fn save(path: &Path, checkpoint: &Checkpoint) -> Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    {
+        let mut writer = BufWriter::new(temporary.as_file_mut());
+        serde_json::to_writer(&mut writer, checkpoint)?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+    }
+    if temporary.as_file().metadata()?.len() > CHECKPOINT_LIMIT {
+        return Err("checkpoint exceeds the supported size limit".into());
+    }
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(path).map_err(|e| e.error)?;
+    Ok(())
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Memories {
+    vectors: Vec<Vec<f32>>,
+}
+
+fn example() -> Value {
+    // The sample has no text embedding or retrieved memory. Both valid actions are local intentions.
+    let mut x = vec![0.0_f32; 512];
+    x[384] = 1.;
+    x[384 + 13] = 1.;
+    for slot in [0, 8, 13, 14, 24, 25] {
+        x[416 + slot] = 1.;
+    }
+    let candidates = [0_u8, 1_u8].map(|id| {
+        let mut features = vec![0.0_f32; 416];
+        features[384 + usize::from(id)] = 1.;
+        json!({"features":features,"type_id":id,"valid":true})
+    });
+    json!({"life":"00000000-0000-4000-8000-000000000001",
+        "scope":{"platform":"replay","account":"local","audience":"group","conversation":"Observatory","topic":null},
+        "branch":"synthetic-observation","events":[{"sequence":1,"id":"observation-1","mode":"active",
+        "dt_seconds":0.0,"caps":[0.03,0.0,1.0],"x":x,"candidates":candidates}]})
+}
+fn run(args: &[OsString]) -> Result<Value> {
+    let Some((command, args)) = args.split_first() else {
+        return Err(HELP.into());
+    };
+    match (command.to_str(), args) {
+        (Some("example"), []) => Ok(example()),
+        (Some("describe"), []) => Ok(json!({"architecture":"GRU-multiscale-delta-plasticity",
+            "parameters":PARAMETERS.iter().map(|p|json!({"name":p.name,"shape":p.shape})).collect::<Vec<_>>(),
+            "parameter_count":PARAMETER_COUNT,"input_width":512,"candidate_width":416,"candidate_limit":MAX_CANDIDATES,
+            "state_shapes":{"f":[384],"a":[128],"p":[320],"i":[192],"P":[128,128]},"state_bytes_fp32":69632})),
+        (Some("inspect"), [bundle]) => {
+            let core = assets::load_preencoded(Path::new(bundle))?;
+            Ok(json!({"backend":"rust-fp32","input":"preencoded","model":core.descriptor()}))
+        }
+        (Some("verify-text-assets"), [bundle]) => {
+            let data = assets::verify_text_assets(Path::new(bundle))?;
+            Ok(
+                json!({"model":data.descriptor,"encoder_revision":data.encoder_revision,"projection_sha256":data.memory_projection.sha256}),
+            )
+        }
+        (Some("project"), [bundle, input]) => {
+            let projection = assets::load_projection(Path::new(bundle))?;
+            let memories: Memories = read(Path::new(input), 256 * 1024)?;
+            Ok(
+                json!({"projection_sha256":projection.sha256,"memory":projection.project(&memories.vectors)?}),
+            )
+        }
+        (Some("replay"), [bundle, input, options @ ..]) => {
+            let mut resume = None;
+            let mut output: Option<PathBuf> = None;
+            let mut flags = options.chunks_exact(2);
+            for flag in &mut flags {
+                match flag[0].to_str() {
+                    Some("--resume") if resume.is_none() => resume = Some(PathBuf::from(&flag[1])),
+                    Some("--save") if output.is_none() => output = Some(PathBuf::from(&flag[1])),
+                    _ => return Err(HELP.into()),
+                }
+            }
+            if !flags.remainder().is_empty() {
+                return Err(HELP.into());
+            }
+            let request: Request = read(Path::new(input), 128 * 1024 * 1024)?;
+            let previous = resume
+                .as_deref()
+                .map(|p| read(p, CHECKPOINT_LIMIT))
+                .transpose()?;
+            let core = assets::load_preencoded(Path::new(bundle))?;
+            let result = replay(&core, request, previous)?;
+            if let Some(target) = output {
+                save(&target, &result.checkpoint)?;
+            }
+            Ok(serde_json::to_value(result)?)
+        }
+        _ => Err(HELP.into()),
+    }
+}
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.is_empty() || args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        println!("{HELP}");
+        return;
+    }
+    let result = run(&args).and_then(|value| {
+        let mut out = BufWriter::new(std::io::stdout().lock());
+        serde_json::to_writer(&mut out, &value)?;
+        out.write_all(b"\n")?;
+        out.flush()?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}

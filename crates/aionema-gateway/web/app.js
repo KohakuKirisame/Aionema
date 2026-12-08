@@ -79,9 +79,13 @@ function loginView() {
     "continuity-hashes",
     "continuity-progress",
     "continuity-watermark",
+    "ethos-context",
+    "ethos-status",
+    "ethos-result",
   ])
     $(id).replaceChildren();
   $("message").value = "";
+  $("ethos-file").value = "";
   $("skip").href = "#token";
   $("skip").textContent = "跳到登录表单";
   $("workspace").hidden = true;
@@ -132,6 +136,7 @@ async function api(path, method = "GET", body) {
 }
 async function initialize() {
   const data = await api("/api/state");
+  store.ethosProbe = data.ethos_probe;
   store.continuity = data.continuity || null;
   store.platforms = data.platforms || {};
   store.rooms = data.rooms;
@@ -166,8 +171,10 @@ async function initialize() {
   const shadow = !!store.continuity;
   $("workspace").classList.toggle("offline-shadow", shadow);
   for (const b of $("nav").querySelectorAll("[data-view]"))
-    b.hidden = b.dataset.view === "continuity" ? !shadow
-      : shadow && (b.dataset.view !== "library" || !store.room);
+    b.hidden =
+      b.dataset.view === "continuity"
+        ? !shadow
+        : shadow && (b.dataset.view !== "library" || !store.room);
   $("toolbar").hidden = shadow && !store.room;
   $("finder-open").hidden = shadow && !store.room;
   $("life-control").hidden = $("add-room").hidden = shadow;
@@ -183,24 +190,35 @@ async function initialize() {
 function renderContinuity(name) {
   const { registration, latest, life } = store.continuity;
   $("continuity-name").textContent = name;
-  const fields = (pairs) => pairs.flatMap(([label, value, code]) => [
-    el("dt", label),
-    el("dd", value, code ? "fingerprint" : ""),
-  ]);
-  replace("continuity-identity", ...fields([
-    ["主体 ID", life, true],
-    ["部署标识", registration.deployment],
-    ["来源实例", registration.source_id],
-    ["登记人", registration.operator],
-    ["登记依据", registration.evidence],
-    ["初始来源 SHA-256", registration.initial_sha256, true],
-  ]));
-  $("continuity-progress").textContent = latest ? "操作员声明的同步水位" : "尚无已提交的同步记录。";
+  const fields = (pairs) =>
+    pairs.flatMap(([label, value, code]) => [
+      el("dt", label),
+      el("dd", value, code ? "fingerprint" : ""),
+    ]);
+  replace(
+    "continuity-identity",
+    ...fields([
+      ["主体 ID", life, true],
+      ["部署标识", registration.deployment],
+      ["来源实例", registration.source_id],
+      ["登记人", registration.operator],
+      ["登记依据", registration.evidence],
+      ["初始来源 SHA-256", registration.initial_sha256, true],
+    ]),
+  );
+  $("continuity-progress").textContent = latest
+    ? "操作员声明的同步水位"
+    : "尚无已提交的同步记录。";
   $("continuity-watermark").textContent = latest?.watermark ?? "";
-  replace("continuity-hashes", ...(latest ? fields([
-      ["本次来源 SHA-256", latest.source_sha256, true],
-      ["本次快照 SHA-256", latest.snapshot_sha256, true],
-  ]) : []));
+  replace(
+    "continuity-hashes",
+    ...(latest
+      ? fields([
+          ["本次来源 SHA-256", latest.source_sha256, true],
+          ["本次快照 SHA-256", latest.snapshot_sha256, true],
+        ])
+      : []),
+  );
   $("continuity-library").hidden = !store.room;
   $("continuity-no-rooms").hidden = !!store.room;
 }
@@ -219,7 +237,8 @@ $("life-control").onclick = async () => {
   }
 };
 function navigate(view) {
-  if (store.continuity && !(view === "library" && store.room)) view = "continuity";
+  if (store.continuity && !(view === "library" && store.room))
+    view = "continuity";
   if (!store.continuity && view === "continuity") view = "chat";
   store.view = view;
   for (const name of ["chat", "library", "models", "platforms", "continuity"]) {
@@ -261,8 +280,16 @@ async function reload() {
   const base = "/api/rooms/" + encodeURIComponent(room.id);
   if (store.continuity) {
     store.research = null;
-    for (const id of ["research-bar", "research-start", "library-learning-settings",
-      "intake-open", "reflect-open", "social-open", "composer"]) $(id).hidden = true;
+    for (const id of [
+      "research-bar",
+      "research-start",
+      "library-learning-settings",
+      "intake-open",
+      "reflect-open",
+      "social-open",
+      "composer",
+    ])
+      $(id).hidden = true;
     $("archive-review-open").hidden = false;
     $("archive-review-open").textContent = "查阅收件记录";
     $("library-room").textContent = "离线影子 · 只读 / " + roomLabel(room);
@@ -283,6 +310,8 @@ async function reload() {
   if (generation !== store.request) return;
   store.research = mode.session;
   $("research-bar").hidden = !mode.session;
+  $("ethos-open").hidden = !mode.session || store.ethosProbe !== "ready";
+  $("ethos-fault").hidden = !mode.session || store.ethosProbe !== "invalid";
   $("research-start").hidden = !!mode.session;
   $("chat-learning-settings").hidden = !!mode.session;
   $("library-learning-settings").hidden = !!mode.session;
@@ -445,8 +474,11 @@ function renderCatalog() {
       el("h2", query ? "未找到匹配资料" : "这里还没有资料"),
       el(
         "p",
-        query ? "可换一个词或切换资料类型。" : store.continuity
-          ? "当前副本在此分类下没有可见资料。" : "本会话学到的内容会保存在这里。",
+        query
+          ? "可换一个词或切换资料类型。"
+          : store.continuity
+            ? "当前副本在此分类下没有可见资料。"
+            : "本会话学到的内容会保存在这里。",
       ),
     );
     nodes.push(e);
@@ -498,7 +530,9 @@ async function inspect(id) {
       ),
       el(
         "h3",
-        i.basis === "inherited" || i.basis === "continued" ? "旧档来源" : "来源消息",
+        i.basis === "inherited" || i.basis === "continued"
+          ? "旧档来源"
+          : "来源消息",
         "detail-title",
       ),
     );
@@ -515,15 +549,23 @@ async function inspect(id) {
         el("p", "文件 SHA-256 " + a.archive_sha256.join(", "), "detail-text"),
       );
       if (store.continuity) {
-        if (a.material.actor) row.append(el("p", "原发送者 · " + a.material.actor));
+        if (a.material.actor)
+          row.append(el("p", "原发送者 · " + a.material.actor));
         const recorded = a.material.metadata || {};
         if (a.material.source_time_ms != null)
-          row.append(el("p", "来源时间（本地时区）· " + new Date(a.material.source_time_ms).toLocaleString("zh-CN")));
+          row.append(
+            el(
+              "p",
+              "来源时间（本地时区）· " +
+                new Date(a.material.source_time_ms).toLocaleString("zh-CN"),
+            ),
+          );
         else if (recorded.timestamp != null)
           row.append(el("p", "原记录时间 · " + recorded.timestamp));
         if (recorded.received_at != null)
           row.append(el("p", "原记录收件时间 · " + recorded.received_at));
-        if (a.material.text) row.append(el("blockquote", a.material.text, "archive-text"));
+        if (a.material.text)
+          row.append(el("blockquote", a.material.text, "archive-text"));
       }
       body.append(row);
     }
@@ -2332,7 +2374,12 @@ function drawFinder() {
           : "");
 }
 function openFinder() {
-  if ($("workspace").hidden || $("finder-open").hidden || document.querySelector("dialog[open]")) return;
+  if (
+    $("workspace").hidden ||
+    $("finder-open").hidden ||
+    document.querySelector("dialog[open]")
+  )
+    return;
   clearFinder();
   drawFinder();
   $("finder-dialog").showModal();
@@ -2446,3 +2493,204 @@ async function showSources(line) {
       replace("sources-list", el("p", e.message, "feedback"));
   }
 }
+
+(() => {
+  const dialog = $("ethos-dialog"),
+    file = $("ethos-file"),
+    run = $("ethos-run");
+  const actions = [
+    "忽略",
+    "等待",
+    "回复",
+    "主动发起",
+    "询问",
+    "回忆",
+    "反思",
+    "计划",
+    "接受",
+    "拒绝",
+    "推迟",
+    "探索",
+    "继续目标",
+    "放弃目标",
+    "休息",
+    "请求工具",
+  ];
+  const maxBytes = 256 * 1024;
+  let context = null,
+    attempt = 0;
+  function active(n) {
+    return (
+      n === attempt &&
+      dialog.open &&
+      context &&
+      store.room === context.room &&
+      store.research?.branch === context.branch &&
+      !$("workspace").hidden
+    );
+  }
+  function reset() {
+    ++attempt;
+    context = null;
+    file.value = "";
+    file.disabled = false;
+    run.disabled = true;
+    $("ethos-context").textContent = "";
+    $("ethos-status").textContent = "";
+    $("ethos-status").classList.remove("probe-error");
+    replace("ethos-result");
+  }
+  $("ethos-open").onclick = () => {
+    const room = store.rooms.find((r) => r.id === store.room);
+    if (
+      !room ||
+      !store.research ||
+      store.continuity ||
+      store.ethosProbe !== "ready"
+    )
+      return;
+    reset();
+    context = {
+      room: room.id,
+      scope: room.scope,
+      life: $("life-id").textContent,
+      branch: store.research.branch,
+      experiment: store.research.experiment,
+    };
+    $("ethos-context").textContent =
+      context.experiment + " · " + roomLabel(room);
+    dialog.showModal();
+    file.focus();
+  };
+  dialog.addEventListener("close", reset);
+  dialog.addEventListener("cancel", reset);
+  file.onchange = () => {
+    replace("ethos-result");
+    const chosen = file.files[0];
+    run.disabled = !chosen || chosen.size > maxBytes;
+    $("ethos-status").classList.toggle(
+      "probe-error",
+      !!chosen && chosen.size > maxBytes,
+    );
+    $("ethos-status").textContent =
+      chosen?.size > maxBytes ? "样本超过 256 KiB。" : "";
+  };
+  $("ethos-example").onclick = () => {
+    const x = Array(512).fill(0);
+    x[384] = x[416] = 1;
+    const candidates = [0, 1, 2].map((type_id) => {
+      const features = Array(416).fill(0);
+      features[384 + type_id] = 1;
+      return { type_id, valid: true, features };
+    });
+    const data = {
+      events: [
+        {
+          sequence: 1,
+          id: "synthetic-observation-1",
+          mode: "active",
+          dt_seconds: 0,
+          caps: [0.03, 0, 1],
+          x,
+        },
+      ],
+      candidates,
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(data)], { type: "application/json" }),
+    );
+    const a = el("a");
+    a.href = url;
+    a.download = "ethos-synthetic-sample.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  function render(result) {
+    const list = el("ol", undefined, "ethos-ranking");
+    for (const row of result.final_ranking) {
+      const li = el("li");
+      li.append(
+        el("strong", actions[row.type_id]),
+        el(
+          "span",
+          "动作 ID " + row.type_id + " · 候选 #" + (row.candidate_index + 1),
+        ),
+        el("code", "得分 " + row.score.toFixed(5)),
+      );
+      list.append(li);
+    }
+    const hashes = el("details");
+    hashes.append(el("summary", "查看模型与状态指纹"));
+    for (const [label, value] of [
+      ["模型", result.model_id],
+      ["权重 SHA-256", result.model_sha256],
+      ["状态 SHA-256", result.state_sha256],
+      ["检查点 SHA-256", result.checkpoint_sha256],
+    ]) {
+      hashes.append(el("strong", label), el("code", value));
+    }
+    const heading = el("h3", "末帧候选排名");
+    heading.tabIndex = -1;
+    replace(
+      "ethos-result",
+      heading,
+      result.final_ranking.length ? list : el("p", "末帧没有可排序的候选。"),
+      hashes,
+    );
+    heading.focus();
+  }
+  $("ethos-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const chosen = file.files[0];
+    if (!context || !chosen || run.disabled || chosen.size > maxBytes) return;
+    const n = ++attempt,
+      c = context;
+    run.disabled = file.disabled = true;
+    replace("ethos-result");
+    $("ethos-status").classList.remove("probe-error");
+    $("ethos-status").textContent = "正在本机计算…";
+    try {
+      let sample;
+      try {
+        sample = JSON.parse(await chosen.text());
+      } catch {
+        throw new Error("无法读取 JSON 样本。");
+      }
+      if (!active(n)) return;
+      const body = {
+        life: c.life,
+        scope: c.scope,
+        experiment: c.experiment,
+        sample,
+      };
+      if (new TextEncoder().encode(JSON.stringify(body)).length > maxBytes)
+        throw new Error("包含分支信息的请求超过 256 KiB。");
+      const result = await api(
+        "/api/rooms/" + encodeURIComponent(c.room) + "/research/ethos",
+        "POST",
+        body,
+      );
+      if (!active(n)) return;
+      render(result);
+      $("ethos-status").textContent =
+        "已回放 · " + result.events + " 个已提交事件";
+    } catch (error) {
+      if (active(n)) {
+        if (error.status === 403 || error.status === 409) {
+          dialog.close();
+          status(error.message);
+          await reload().catch((e) => status(e.message));
+        } else {
+          $("ethos-status").classList.add("probe-error");
+          $("ethos-status").textContent = error.message;
+        }
+      }
+    } finally {
+      if (active(n)) {
+        file.value = "";
+        file.disabled = false;
+        run.disabled = true;
+      }
+    }
+  };
+})();

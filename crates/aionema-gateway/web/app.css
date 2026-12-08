@@ -1581,7 +1581,9 @@ dialog::backdrop {
   overflow-wrap: anywhere;
 }
 .continuity-fields .fingerprint {
-  font: 0.88rem/1.65 ui-monospace, monospace;
+  font:
+    0.88rem/1.65 ui-monospace,
+    monospace;
 }
 .continuity-sync h2 {
   margin: 0 0 12px;
@@ -1592,7 +1594,9 @@ dialog::backdrop {
 }
 .continuity-sync .continuity-watermark:not(:empty) {
   margin: 2px 0 16px;
-  font: 600 clamp(21px, 3vw, 32px)/1.3 ui-monospace, monospace;
+  font:
+    600 clamp(21px, 3vw, 32px) / 1.3 ui-monospace,
+    monospace;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
@@ -1616,4 +1620,56 @@ dialog::backdrop {
   .continuity-fields {
     gap: 8px 10px;
   }
+}
+#ethos-dialog {
+  width: min(620px, calc(100vw - 24px));
+  max-height: 88svh;
+}
+#ethos-form {
+  gap: 8px;
+}
+#ethos-file {
+  width: 100%;
+}
+#ethos-form .hint {
+  margin: 0 0 8px;
+}
+#ethos-form .rowhead {
+  flex-wrap: wrap;
+}
+#ethos-result h3 {
+  margin: 14px 0 6px;
+  font-size: 16px;
+}
+#ethos-status:not(.probe-error) {
+  color: var(--action);
+}
+.ethos-ranking {
+  padding-left: 26px;
+}
+.ethos-ranking li {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.ethos-ranking span {
+  color: var(--muted);
+  font-size: 13px;
+  margin-inline: 8px;
+}
+#ethos-result details {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+}
+#ethos-result summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding-block: 8px;
+}
+#ethos-result details strong,
+#ethos-result details code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+#ethos-result details code {
+  margin-bottom: 8px;
 }

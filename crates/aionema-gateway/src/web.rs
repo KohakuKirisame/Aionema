@@ -3,6 +3,8 @@
 use super::*;
 mod archive_review;
 mod binding;
+#[cfg(feature = "ethos5m")]
+mod ethos;
 mod intake;
 mod learning_settings;
 mod platforms;
@@ -35,6 +37,8 @@ pub struct App {
     serial: Arc<tokio::sync::Mutex<()>>,
     bridge: Option<[u8; 32]>,
     platforms: Arc<platforms::Platforms>,
+    #[cfg(feature = "ethos5m")]
+    ethos: Arc<ethos::Backend>,
 }
 impl App {
     pub fn new(data: PathBuf, gateway_token: Option<String>) -> Result<Self, HostError> {
@@ -47,6 +51,8 @@ impl App {
             return Err(HostError::Bad("adapter token needs at least 24 characters"));
         }
         Ok(Self {
+            #[cfg(feature = "ethos5m")]
+            ethos: Arc::new(ethos::Backend::configured(shadow)),
             data,
             shadow,
             instance_marker,
@@ -269,9 +275,13 @@ async fn state(
         } else {
             app.settings()?.profiles()?
         };
+        #[cfg(feature = "ethos5m")]
+        let probe = app.ethos.status();
+        #[cfg(not(feature = "ethos5m"))]
+        let probe = "unconfigured";
         Ok(Json(json!({"operator":op,"life":snapshot.birth().life_id,"name":snapshot.birth().profile.name,
             "lifecycle":snapshot.lifecycle(),"rooms":rooms(&ledger)?,"profiles":profiles,
-            "platforms":app.platforms.accounts(),"continuity":continuity})))
+            "platforms":app.platforms.accounts(),"continuity":continuity,"ethos_probe":probe})))
     }).await
 }
 #[derive(Deserialize)]
@@ -795,7 +805,7 @@ pub fn router(app: App) -> Router {
     let protected = if app.shadow {
         queries
     } else {
-        queries
+        let ordinary = queries
             .route("/api/lifecycle", post(change_life))
             .route("/api/rooms", post(add_room))
             .route("/api/rooms/{room}/messages", post(send))
@@ -806,7 +816,10 @@ pub fn router(app: App) -> Router {
             .merge(learning_settings::routes())
             .merge(reflection::routes())
             .merge(social::routes())
-            .merge(research::routes())
+            .merge(research::routes());
+        #[cfg(feature = "ethos5m")]
+        let ordinary = ordinary.merge(ethos::routes());
+        ordinary
     }
     .route_layer(middleware::from_fn_with_state(app.clone(), admin));
     let ingress = if app.shadow {

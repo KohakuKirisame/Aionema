@@ -21,3 +21,9 @@ wasmi = { version = "=0.41.3", optional = true, default-features = false, featur
 
 [features]
 wasm-controller = ["dep:wasmi"]
+ethos5m = ["aionema-life/ethos5m", "aionema-runtime/ethos5m", "serde_json/float_roundtrip"]
+
+[[bin]]
+name = "aionema-ethos"
+path = "src/bin/aionema-ethos.rs"
+required-features = ["ethos5m"]

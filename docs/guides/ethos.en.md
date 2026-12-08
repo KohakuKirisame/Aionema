@@ -1,0 +1,62 @@
+# Optional Ethos5M personality inference
+
+Ethos5M is Aionema's optional persistent personality backend. Shared frozen parameters operate on individual dynamic states to score the current action candidates. The preview runs native FP32 CPU inference in an offline replay or an authorized console research branch. Everyday chat defaults to structured personality. Training takes place in a separate environment. Trained weights are supplied separately.
+
+## Check a local bundle
+
+From an extracted release, use `aionema-ethos.exe` on Windows. To build the executable from source, run `cargo build --release --locked -p aionema-research --features ethos5m --bin aionema-ethos`.
+
+```sh
+./aionema-ethos describe
+./aionema-ethos inspect /path/to/ethos-bundle
+./aionema-ethos example > observation.json
+./aionema-ethos replay /path/to/ethos-bundle observation.json --save state-1.json
+```
+
+`describe` reports the layout without weights. `inspect` checks the local `manifest.json`, architecture, state shapes, three schema IDs and artifact SHA-256 digests, then loads 46 named FP32 tensors from `model.safetensors`. Use the actual digests from the model publisher. An incompatible, damaged or non-finite bundle produces a load error. Release archives ship the executable. Install your chosen weights separately.
+
+## Replay and resume
+
+The example represents a synthetic observation and two candidates. Each event supplies 512 features comprising 384 semantic values, 32 metadata values, their 32 availability masks and a 64-dimensional authorized memory readout. A candidate has 416 features, combining its semantic vector with action metadata. A step supports up to 32 candidates. The caller sets each candidate's validity. Scores and auxiliary predictions remain local research outputs.
+
+The result includes the final state, readout, candidate scores, auxiliary heads and per-step ranking summaries. The best index refers to the original candidate order. The five individual tensors `f/a/p/i/P` occupy 68 KiB per allocated scope. Checkpoints also record asset bindings, version and event-chain information. Resume with the same LifeId, scope, branch and model bundle. Use an increasing stream position for the next event. Repeating the identical last frame preserves state. Idle advances decay time-dependent tensors. Padding preserves life time and state.
+
+```sh
+./aionema-ethos replay /path/to/ethos-bundle next-observation.json --resume state-1.json --save state-2.json
+```
+
+`--save` atomically publishes a new checkpoint file. Keep individual tensors in an authorized local directory. These files restore neural replay state. The life ledger and sending authority have their own governance.
+
+## Semantic and memory inputs
+
+Use the publisher's pinned encoder, tokenization rules, feature schema and retrieval version to prepare event input. Exclude identity labels, future outcomes and training targets. A local `memory_projection.safetensors` supplies the exact 384×64 projection. The projection command accepts up to four previously authorized 384-dimensional vectors in `{"vectors":[...]}`. An empty list returns a zero vector of length 64.
+
+```sh
+./aionema-ethos project /path/to/ethos-bundle memories.json
+./aionema-ethos verify-text-assets /path/to/ethos-bundle
+```
+
+The second command checks the manifest's `encoder` and `text_assets` declarations and pinned local files. A matching host supplies tokenization, E5 mean pooling, authorized retrieval and feature construction. The preview probe consumes preencoded events.
+
+## Console research probe
+
+Set `AIONEMA_ETHOS_BUNDLE` before starting the host to opt in to a local, verified bundle. Official release packages include the optional capability. Source builds of the gateway use `aionema-gateway/ethos5m`. In an authorized room research branch, submit a synthetic preencoded sample to the Ethos5M probe and inspect the candidate ranking and state fingerprint. The host bounds the request size, step count and concurrency and checks branch authorization again before returning the result. The probe leaves the production personality and outbound actions untouched. Chat also works without model assets.
+
+Download the synthetic preencoded sample in the dialog, select it and explicitly run the probe. It accepts `events` and optional shared `candidates`, for 1–8 frames within 256 KiB. The gateway binds the request to the active research session. The web probe holds the identity write gate closed.
+
+For Docker Compose, save this override as `compose.ethos.yaml`, insert the local model directory, and start with `docker compose -f compose.yaml -f compose.ethos.yaml up --build -d`.
+
+```yaml
+services:
+  aionema:
+    environment:
+      AIONEMA_ETHOS_BUNDLE: /models/ethos
+    volumes:
+      - /path/to/ethos-bundle:/models/ethos:ro
+```
+
+![Local Ethos5M candidate ranking in an authorized synthetic research branch](../../assets/screens/ethos-probe.png)
+
+## Evidence
+
+Deterministic synthetic weights have been compared with a CPU PyTorch reference for single steps, 1,000-frame sequences, idle, padding, the plastic-state norm bound, candidate masking, checkpoint restoration and memory projection. Evaluation of the externally trained weights, full text pipeline and behavioral effects uses the actual released artifacts.
