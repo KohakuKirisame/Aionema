@@ -225,7 +225,9 @@ impl Subject {
             };
         }
         let empty_ref = match &event.kind {
-            EventKind::ResearchRevision { .. } | EventKind::Inherited { .. } => {
+            EventKind::ResearchRevision { .. }
+            | EventKind::Inherited { .. }
+            | EventKind::Continued { .. } => {
                 return Err(Error::InvalidEvent);
             }
             EventKind::Statement { key, .. } => key.trim().is_empty(),

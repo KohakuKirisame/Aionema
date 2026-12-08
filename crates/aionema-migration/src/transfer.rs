@@ -268,19 +268,7 @@ pub fn review(path: &Path, source: &Intake, map: &Mapping, clock: &impl Clock) -
     check_destination(&native, map)?;
     let dir = tempfile::tempdir()?;
     let copy = dir.path().join("stage.db");
-    let conn =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    // SQLite's backup API includes committed WAL pages and holds a consistent read snapshot.
-    let tx = conn.unchecked_transaction()?;
-    let _: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
-    let mut dest = rusqlite::Connection::open(&copy)?;
-    rusqlite::backup::Backup::new(&tx, &mut dest)?.run_to_completion(
-        256,
-        std::time::Duration::from_millis(1),
-        None,
-    )?;
-    tx.commit()?;
-    drop(dest);
+    consistent_copy(path, &copy)?;
     let mut staged = Ledger::open(&copy)?;
     check_destination(&staged, map)?;
     let impact = staged.preview_import(&prepared.batch)?;
@@ -290,6 +278,23 @@ pub fn review(path: &Path, source: &Intake, map: &Mapping, clock: &impl Clock) -
         omitted: prepared.omitted,
         isolated_replay: true,
     })
+}
+
+pub(crate) fn consistent_copy(path: &Path, copy: &Path) -> Result<()> {
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // SQLite's backup API includes committed WAL pages and holds a consistent read snapshot.
+    let tx = conn.unchecked_transaction()?;
+    let _: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?;
+    let mut dest = rusqlite::Connection::open(copy)?;
+    rusqlite::backup::Backup::new(&tx, &mut dest)?.run_to_completion(
+        256,
+        std::time::Duration::from_millis(1),
+        None,
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 pub fn apply(
     path: &Path,

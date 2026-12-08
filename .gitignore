@@ -98,3 +98,5 @@
 !/crates/aionema-gateway/tests/learning_settings/mod.rs
 
 !/assets/screens/room-learning.png
+!/crates/aionema-migration/tests/continuity_cli.rs
+!/assets/screens/continuity.png

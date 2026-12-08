@@ -152,3 +152,5 @@ For a raw instance import, report established receipt evidence, pending reviews,
 ## Compare catalog recommendations and original context
 
 For an experiment on jargon recommendations, record the LifeId, exact scope, settings version and actual model input. Inspect the entries in `chat.learned` separately from authorized text in `chat.history` or the referenced message. A model may still understand a recently used word directly from the conversation. To study removal of an experience, use an authorized checkpoint intervention and inspect the affected evidence. [Room learning settings](chat.en.md#catalog-settings)
+
+For a longitudinal comparison of sealed backups, record the source registration key, LifeId, operator watermark, file digest and logical snapshot digest. Confirmed historical messages from the registered instance use the `continued` basis. External material retains inherited attribution. [Offline continuity](import.en.md#offline-continuity)

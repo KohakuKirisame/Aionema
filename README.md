@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.8 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.9 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.9) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## 会话与学习目录 · Chat and learning
 
@@ -48,6 +48,8 @@ Change a phrase, a sticker or a memory on a checkpoint branch and inspect the ne
 **Follow an old phrase back to its source.** Map an archived entry to a room, review the result and ask Aster about it. Open the sources beside the reply to see the record that was available for that decision. [Archive import](docs/guides/import.en.md)
 
 **核实旧消息 · Verify historical receipt.** 旧聊天记录缺少收件依据时，原文先进入管理员档案。核实后可以引用，撤销后停止使用。 Historical messages with uncertain delivery enter the administrator archive. Verification makes a source available to its room, and withdrawal removes it from recall.
+
+**多份备份，同一个旧主体。** 登记旧部署的稳定来源后，新旧快照沿用同一 LifeId。管理员可以在只读影子工作台核对历史和收件依据。Register a source once and inspect its later snapshots under the same life identity. [中文说明](docs/guides/import.zh-CN.md#offline-continuity) · [Offline continuity](docs/guides/import.en.md#offline-continuity)
 
 ## 星空下的约定 · A promise under the stars
 

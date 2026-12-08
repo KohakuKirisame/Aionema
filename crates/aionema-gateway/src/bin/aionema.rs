@@ -49,6 +49,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     }
     if launcher && bind.port() != 0 && launch::healthy(bind) {
+        if !launch::serving_data(bind, &launch::data_path(true)) {
+            return Err("this port already serves another or unverified Aionema directory; choose another AIONEMA_LISTEN address".into());
+        }
         println!("Aionema console: http://{}", launch::local(bind));
         launch::open_browser(bind);
         return Ok(());
@@ -65,6 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(token) = initialize(&data, supplied.as_deref())? {
                 println!("First administrator token (shown once): {token}");
             }
+            let app = App::new(data.clone(), std::env::var("AIONEMA_GATEWAY_TOKEN").ok())?;
             let listener = tokio::net::TcpListener::bind(bind).await?;
             println!(
                 "Aionema console: http://{}",
@@ -74,11 +78,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if launcher {
                 launch::open_browser(listener.local_addr()?);
             }
-            let every = std::env::var("AIONEMA_REFLECTION_INTERVAL_SECONDS")
-                .ok()
-                .map(|v| v.parse::<u64>())
-                .transpose()?
-                .unwrap_or(0);
+            let every = if app.is_shadow() {
+                0
+            } else {
+                std::env::var("AIONEMA_REFLECTION_INTERVAL_SECONDS")
+                    .ok()
+                    .map(|v| v.parse::<u64>())
+                    .transpose()?
+                    .unwrap_or(0)
+            };
             let worker = if every > 0 {
                 let folder = data.clone();
                 Some(tokio::spawn(async move {
@@ -105,12 +113,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 None
             };
-            axum::serve(
-                listener,
-                router(App::new(data, std::env::var("AIONEMA_GATEWAY_TOKEN").ok())?),
-            )
-            .with_graceful_shutdown(stopping())
-            .await?;
+            axum::serve(listener, router(app))
+                .with_graceful_shutdown(stopping())
+                .await?;
             if let Some(worker) = worker {
                 worker.abort();
                 let _ = worker.await;

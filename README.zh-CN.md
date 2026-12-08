@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.8 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.9 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.9) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -66,6 +66,8 @@ Aster 喜欢私下唱歌，却在一次公开表演中被观众取笑。再邀�
 夜班群留下了一句黑话。管理员从 MaiBot 旧档选出这条资料，核对它将进入哪个会话，再确认写入。下次问 Aster「潮灯是什么意思」，回答旁就能查到它用了哪条旧档。按 Ctrl／⌘ K 可以找会话或当前会话的资料。[导入指南](docs/guides/import.zh-CN.md)
 
 原始旧库也能导入。不能确认旧主体收到的消息先存进管理员档案。管理员核实一条，恒宇才可以在对应会话引用这一条。
+
+如果这些备份来自同一个旧主体，操作员可以显式登记来源，在只读影子工作台查看同一 LifeId 的后续快照和收件记录。[离线身份延续](docs/guides/import.zh-CN.md#offline-continuity)
 
 ## 体验研究预览
 

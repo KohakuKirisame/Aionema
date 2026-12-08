@@ -17,6 +17,7 @@ const store = {
   busy: false,
   request: 0,
   research: null,
+  continuity: null,
 };
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -49,6 +50,8 @@ function loginView() {
   repair = null;
   pending = null;
   store.research = null;
+  if (store.continuity) store.view = "chat";
+  store.continuity = null;
   store.messages = [];
   store.items = [];
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
@@ -71,6 +74,11 @@ function loginView() {
     "reflect-sources",
     "timeline",
     "library-list",
+    "continuity-name",
+    "continuity-identity",
+    "continuity-hashes",
+    "continuity-progress",
+    "continuity-watermark",
   ])
     $(id).replaceChildren();
   $("message").value = "";
@@ -88,6 +96,8 @@ function date(ms) {
   });
 }
 async function api(path, method = "GET", body) {
+  if (store.continuity && method !== "GET" && path !== "/api/logout")
+    throw new Error("离线影子仅供查阅。");
   const opts = {
     method,
     credentials: "same-origin",
@@ -122,6 +132,7 @@ async function api(path, method = "GET", body) {
 }
 async function initialize() {
   const data = await api("/api/state");
+  store.continuity = data.continuity || null;
   store.platforms = data.platforms || {};
   store.rooms = data.rooms;
   store.profiles = data.profiles;
@@ -152,13 +163,51 @@ async function initialize() {
     }),
   );
   $("room").value = store.room || "";
+  const shadow = !!store.continuity;
+  $("workspace").classList.toggle("offline-shadow", shadow);
+  for (const b of $("nav").querySelectorAll("[data-view]"))
+    b.hidden = b.dataset.view === "continuity" ? !shadow
+      : shadow && (b.dataset.view !== "library" || !store.room);
+  $("toolbar").hidden = shadow && !store.room;
+  $("finder-open").hidden = shadow && !store.room;
+  $("life-control").hidden = $("add-room").hidden = shadow;
+  if (shadow) renderContinuity(data.name);
   $("skip").href = "#main";
   $("skip").textContent = "跳到工作区";
   $("login-view").hidden = true;
   $("workspace").hidden = false;
+  if (shadow) navigate(store.view);
   await reload();
-  navigate(store.view);
+  if (!shadow) navigate(store.view);
 }
+function renderContinuity(name) {
+  const { registration, latest, life } = store.continuity;
+  $("continuity-name").textContent = name;
+  const fields = (pairs) => pairs.flatMap(([label, value, code]) => [
+    el("dt", label),
+    el("dd", value, code ? "fingerprint" : ""),
+  ]);
+  replace("continuity-identity", ...fields([
+    ["主体 ID", life, true],
+    ["部署标识", registration.deployment],
+    ["来源实例", registration.source_id],
+    ["登记人", registration.operator],
+    ["登记依据", registration.evidence],
+    ["初始来源 SHA-256", registration.initial_sha256, true],
+  ]));
+  $("continuity-progress").textContent = latest ? "操作员声明的同步水位" : "尚无已提交的同步记录。";
+  $("continuity-watermark").textContent = latest?.watermark ?? "";
+  replace("continuity-hashes", ...(latest ? fields([
+      ["本次来源 SHA-256", latest.source_sha256, true],
+      ["本次快照 SHA-256", latest.snapshot_sha256, true],
+  ]) : []));
+  $("continuity-library").hidden = !store.room;
+  $("continuity-no-rooms").hidden = !!store.room;
+}
+$("continuity-library").onclick = () => {
+  navigate("library");
+  $("library-title").focus();
+};
 $("life-control").onclick = async () => {
   try {
     await api("/api/lifecycle", "POST", {
@@ -170,8 +219,10 @@ $("life-control").onclick = async () => {
   }
 };
 function navigate(view) {
+  if (store.continuity && !(view === "library" && store.room)) view = "continuity";
+  if (!store.continuity && view === "continuity") view = "chat";
   store.view = view;
-  for (const name of ["chat", "library", "models", "platforms"]) {
+  for (const name of ["chat", "library", "models", "platforms", "continuity"]) {
     $(name).hidden = name !== view;
   }
   for (const node of $("nav").querySelectorAll("[data-view]")) {
@@ -179,6 +230,7 @@ function navigate(view) {
     else node.removeAttribute("aria-current");
   }
   $("crumb").textContent = {
+    continuity: "影子登记",
     chat: "会话",
     library: "学习目录",
     models: "模型服务",
@@ -207,6 +259,20 @@ async function reload() {
   if (!room) return;
   const generation = ++store.request;
   const base = "/api/rooms/" + encodeURIComponent(room.id);
+  if (store.continuity) {
+    store.research = null;
+    for (const id of ["research-bar", "research-start", "library-learning-settings",
+      "intake-open", "reflect-open", "social-open", "composer"]) $(id).hidden = true;
+    $("archive-review-open").hidden = false;
+    $("archive-review-open").textContent = "查阅收件记录";
+    $("library-room").textContent = "离线影子 · 只读 / " + roomLabel(room);
+    const catalog = await api(base + "/catalog");
+    if (generation !== store.request) return;
+    store.items = catalog.items;
+    renderCatalog();
+    return;
+  }
+  $("archive-review-open").textContent = "旧档核实";
   const [dialogue, mode] = await Promise.all([
     api(base + "/messages"),
     api(base + "/research"),
@@ -379,7 +445,8 @@ function renderCatalog() {
       el("h2", query ? "未找到匹配资料" : "这里还没有资料"),
       el(
         "p",
-        query ? "可换一个词或切换资料类型。" : "本会话学到的内容会保存在这里。",
+        query ? "可换一个词或切换资料类型。" : store.continuity
+          ? "当前副本在此分类下没有可见资料。" : "本会话学到的内容会保存在这里。",
       ),
     );
     nodes.push(e);
@@ -417,6 +484,7 @@ async function inspect(id) {
           " · " +
           ({
             inherited: "旧档资料",
+            continued: "旧主体历史",
             observation: "观察",
             self_report: "自述",
             inference: "模型归纳",
@@ -425,13 +493,12 @@ async function inspect(id) {
           }[i.basis] || "观察") +
           " · v" +
           i.version +
-          " · " +
-          date(i.at),
+          (store.continuity ? "" : " · " + date(i.at)),
         "small",
       ),
       el(
         "h3",
-        i.basis === "inherited" ? "旧档来源" : "来源消息",
+        i.basis === "inherited" || i.basis === "continued" ? "旧档来源" : "来源消息",
         "detail-title",
       ),
     );
@@ -447,6 +514,17 @@ async function inspect(id) {
         el("p", "来源条目 " + a.material.key, "detail-text"),
         el("p", "文件 SHA-256 " + a.archive_sha256.join(", "), "detail-text"),
       );
+      if (store.continuity) {
+        if (a.material.actor) row.append(el("p", "原发送者 · " + a.material.actor));
+        const recorded = a.material.metadata || {};
+        if (a.material.source_time_ms != null)
+          row.append(el("p", "来源时间（本地时区）· " + new Date(a.material.source_time_ms).toLocaleString("zh-CN")));
+        else if (recorded.timestamp != null)
+          row.append(el("p", "原记录时间 · " + recorded.timestamp));
+        if (recorded.received_at != null)
+          row.append(el("p", "原记录收件时间 · " + recorded.received_at));
+        if (a.material.text) row.append(el("blockquote", a.material.text, "archive-text"));
+      }
       body.append(row);
     }
     if (data.versions.length > 1) {
@@ -2229,8 +2307,8 @@ function drawFinder() {
     ],
     async (r) => {
       await switchRoom(r.id);
-      navigate("chat");
-      $("room-title").focus();
+      navigate(store.continuity ? "library" : "chat");
+      $(store.continuity ? "library-title" : "room-title").focus();
     },
   );
   group(
@@ -2254,7 +2332,7 @@ function drawFinder() {
           : "");
 }
 function openFinder() {
-  if ($("workspace").hidden || document.querySelector("dialog[open]")) return;
+  if ($("workspace").hidden || $("finder-open").hidden || document.querySelector("dialog[open]")) return;
   clearFinder();
   drawFinder();
   $("finder-dialog").showModal();
@@ -2296,6 +2374,7 @@ document.addEventListener("keydown", (e) => {
     (e.metaKey || e.ctrlKey) &&
     e.key.toLowerCase() === "k" &&
     !e.isComposing &&
+    !$("finder-open").hidden &&
     !$("workspace").hidden
   ) {
     if (!document.querySelector("dialog[open]") || $("finder-dialog").open) {

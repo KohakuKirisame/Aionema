@@ -66,3 +66,34 @@
 `only` 限定条目键及其所需来源，`exclude` 明确排除条目。来源不全的依赖会列入待处理清单。已核实的旧人物 ID 可以在该来源的 `actors` 中映射到恒宇说话者 ID。显示姓名仅供辨认。
 
 要用人设创建一个新的主体，准备含 `name`、`source`、`grants` 的恒宇出生配置，在新数据目录内运行 `aionema-import init life.db birth.json`。命令返回新 LifeId。为 `persona-library` 设置目标，在映射中添加来自 `inspect` 的 `birth_persona` 条目键，执行同样的预览与确认。启动管理台后，群聊与私聊分别使用对应指导。向已有活跃主体导入人设只作为其档案。线上账号交接另行管理。
+
+<a id="offline-continuity"></a>
+
+## 让多份备份沿用同一身份
+
+选择「离线延续」时，操作员为旧部署和旧主体各指定一个稳定标识，并记录自己判断来源相同的依据。第一次确认建立 LifeId，后续封存快照复用同一登记。已核实收件的旧消息归属于旧主体历史，独立导入的知识保留各自出处，收件不明的记录继续留在管理员档案。
+
+先使用 `aionema-import inspect` 查看包含主数据库的封存 ZIP 或实例目录。准备仅本机操作员可访问的登记目录。在 Unix 上可执行 `mkdir -m 700 custody`，Windows 使用当前用户有专用访问权限的目录。将下面的声明保存为 `declaration.json`。水位是你根据来源记录填写的非负整数，同一来源的新内容应使用更高水位。
+
+```json
+{"deployment":"observatory","source_id":"receiver-a","operator":"local-admin","evidence":"核对封存清单里的账号与实例编号。","watermark":125}
+```
+
+为首次登记创建 `rooms.json`，包含 `name` 和本指南前述格式的 `routes`。键取自该次预检的实际来源，值写明来源受众及本机目标。可用 `only` 和 `exclude` 选取条目。首次预览会列出新授予的只读会话，正式 LifeId 在确认后生成。
+
+```sh
+./aionema-import continuity-plan ./custody ./sealed.zip declaration.json rooms.json
+./aionema-import continuity-apply ./custody ./sealed.zip declaration.json rooms.json RECEIPT
+```
+
+把预览给出的 `receipt` 代入第二条命令，回执有效 15 分钟。换一份备份时复用登记目录、`deployment` 和 `source_id`，再核对新水位、文件指纹、映射和冲突。提交结果不明时重新预览即可查回已有 LifeId。重复确认相同输入不会再写一份。擦除标记仍然生效。
+
+用返回的 `data_directory` 打开影子工作台。下列示例为此工作台选择独立端口：
+
+```sh
+AIONEMA_DATA="/path/from/data_directory" AIONEMA_LISTEN="127.0.0.1:8788" ./aionema serve
+```
+
+管理员登录后可按会话查看旧资料、登记人和依据、最新水位与校验值。影子账本始终处于暂存状态。真实平台账号的停写、最终增量和发送权限移交需要单独办理。[合成备份示例](../../crates/aionema-migration/tests/fixtures/instance-v149.zip)
+
+![离线影子工作台](../../assets/screens/continuity.png)

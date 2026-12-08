@@ -210,7 +210,8 @@ impl Attention {
             }
             EventKind::Statement { .. }
             | EventKind::ResearchRevision { .. }
-            | EventKind::Inherited { .. } => return Ok(true),
+            | EventKind::Inherited { .. }
+            | EventKind::Continued { .. } => return Ok(true),
             EventKind::Question {
                 addressed,
                 key,

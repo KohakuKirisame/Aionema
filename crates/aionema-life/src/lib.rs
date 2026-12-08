@@ -35,6 +35,15 @@ pub struct Scope {
     pub conversation: String,
     pub topic: Option<String>,
 }
+impl Scope {
+    /// Returns whether the scope identifies a platform, account, conversation and any named topic.
+    pub fn is_complete(&self) -> bool {
+        [&self.platform, &self.account, &self.conversation]
+            .iter()
+            .all(|v| !v.trim().is_empty())
+            && self.topic.as_ref().is_none_or(|v| !v.trim().is_empty())
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
@@ -65,11 +74,7 @@ impl Birth {
         }
         for (index, grant) in profile.grants.iter().enumerate() {
             let scope = &grant.scope;
-            if [&scope.platform, &scope.account, &scope.conversation]
-                .iter()
-                .any(|value| value.trim().is_empty())
-                || scope.topic.as_ref().is_some_and(|s| s.trim().is_empty())
-            {
+            if !scope.is_complete() {
                 return Err("incomplete conversation scope");
             }
             if profile.grants[..index].iter().any(|g| g.scope == *scope) {

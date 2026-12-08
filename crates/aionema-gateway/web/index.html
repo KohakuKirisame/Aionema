@@ -67,6 +67,9 @@
           ><span>恒宇</span>
         </div>
         <nav aria-label="管理台导航" id="nav">
+          <button data-view="continuity" hidden>
+            <span aria-hidden="true">◇</span>影子登记
+          </button>
           <button data-view="chat" aria-current="page">
             <span aria-hidden="true">◌</span>会话
           </button>
@@ -99,7 +102,7 @@
         </div>
       </aside>
       <main id="main" class="desk" tabindex="-1">
-        <header class="toolbar">
+        <header id="toolbar" class="toolbar">
           <div class="crumb">管理台 <span>/</span> <b id="crumb">会话</b></div>
           <div class="toolbar-actions">
             <label class="sr" for="room">当前会话</label
@@ -122,6 +125,26 @@
             ><button id="research-close">退出研究</button>
           </div>
         </div>
+        <section id="continuity" class="screen" aria-labelledby="continuity-title" hidden>
+          <div class="section-head">
+            <div>
+              <span id="continuity-name" class="sub"></span>
+              <h1 id="continuity-title">离线影子</h1>
+            </div>
+            <span class="readonly-label">只读</span>
+          </div>
+          <div class="continuity-record">
+            <dl id="continuity-identity" class="continuity-fields"></dl>
+            <div class="continuity-sync">
+              <h2>最近同步</h2>
+              <p id="continuity-progress"></p>
+              <p id="continuity-watermark" class="continuity-watermark"></p>
+              <dl id="continuity-hashes" class="continuity-fields"></dl>
+            </div>
+          </div>
+          <button id="continuity-library" type="button" class="primary">浏览会话资料</button>
+          <p id="continuity-no-rooms" class="hint" hidden>此副本尚无已登记会话。</p>
+        </section>
         <section id="chat" class="screen" aria-labelledby="room-title">
           <div class="section-head">
             <div>

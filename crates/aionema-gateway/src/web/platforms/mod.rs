@@ -11,6 +11,7 @@ use reqwest::{
 };
 use std::{io::Read, time::Duration};
 
+#[derive(Default)]
 pub(super) struct Platforms {
     onebot: Option<onebot::Onebot>,
     telegram: Option<telegram::Telegram>,

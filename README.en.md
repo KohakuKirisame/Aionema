@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.8** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.8) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.9** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.9) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -70,6 +70,8 @@ The south observer passes a watchword to the north observer. Later, the other ob
 **Bring an old phrase into the next conversation.** Select an expression from a MaiBot archive, review the destination and import it. Ask Aster what the phrase means and open the sources beside its reply. Ctrl/Cmd K finds authorized rooms and material from the current conversation. [Review an archive](docs/guides/import.en.md)
 
 A raw historical database can take the same route. A message without reliable receipt evidence stays in the administrator archive until an administrator verifies it for its room.
+
+**Keep an identity across sealed backups.** Register the previous deployment once, then inspect its later snapshots and receipt evidence under the same LifeId in a read-only shadow console. [Offline continuity](docs/guides/import.en.md#offline-continuity)
 
 **Bring your own model.** Give the same conversation to OpenAI, DeepSeek, Qwen, Gemini or a self-hosted OpenAI-compatible service. Compare two services on the same checkpoint, switch one room, and return to an earlier binding with its conversation history intact. [Choose and compare model providers](docs/guides/providers.en.md#switch-model)
 

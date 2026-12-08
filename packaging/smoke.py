@@ -251,6 +251,73 @@ def check_society(command, module, env=None):
         assert comparison[name]["total"]["grounded"] > 0
 
 
+def check_continuity(host, importer, root):
+    fixture = Path(__file__).resolve().parents[1] / "crates/aionema-migration/tests/fixtures/instance-v149.zip"
+    custody = root / "custody"
+    custody.mkdir(mode=0o700)
+
+    def cli(*args):
+        return json.loads(subprocess.check_output([importer, *args], text=True, timeout=30))
+
+    source = cli("inspect", fixture)
+    key = "instance/mai_messages/1"
+    original = next(row for row in source["objects"] if row["key"] == key)
+    origin, = original["origins"]
+    archived = "instance/mai_messages/2"
+    target = {"platform":"console","account":"local","audience":"group","conversation":"Night shift","topic":None}
+    declaration = root / "declaration.json"
+    declaration.write_text(json.dumps({"deployment":"preview-observatory","source_id":"receiver-a",
+        "operator":"fixture-admin","evidence":"Synthetic installation inventory record 42","watermark":9007199254740993}))
+    mapping = root / "mapping.json"
+    mapping.write_text(json.dumps({"name":"Earlier observer","routes":{origin["key"]:{"source_audience":"group","to":target}},
+        "only":[key, archived]}))
+    args = [custody,fixture,declaration,mapping]
+    preview = cli("continuity-plan",*args)
+    assert preview["life"] is None and not preview["blocked"] and not Path(preview["ledger"]).exists()
+    saved = cli("continuity-apply",*args,preview["receipt"])
+    assert saved["new_registration"] and saved["life"] and Path(saved["ledger"]).is_file()
+    again = cli("continuity-plan",*args)
+    assert again["life"] == saved["life"] and cli("continuity-apply",*args,again["receipt"])["replayed"]
+    port = free_port()
+    token = str(uuid.uuid4())
+    env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=saved["data_directory"],
+        AIONEMA_ADMIN_TOKEN=token,AIONEMA_NO_BROWSER="1",AIONEMA_GATEWAY_TOKEN="short",
+        AIONEMA_REFLECTION_INTERVAL_SECONDS="unused",AIONEMA_ONEBOT_API_BASE="invalid")
+    with (root/"shadow.log").open("wb") as stream:
+        process = subprocess.Popen([host,"serve"],env=env,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream)
+        try:
+            console = Console(port)
+            console.ready()
+            console.call("/api/login",{"token":token})
+            state = console.call("/api/state")
+            assert state["life"] == saved["life"] and state["lifecycle"] == "staged"
+            assert state["continuity"]["latest"]["watermark"] == "9007199254740993"
+            assert all(not value for value in state["platforms"].values())
+            room, = state["rooms"]
+            url = "/api/rooms/"+room["id"]
+            items = console.call(url+"/catalog")["items"]
+            assert any(row["basis"] == "continued" and "amber-meridian" in row["detail"] for row in items)
+            assert "quiet-orbit" not in json.dumps(items)
+            pending, = console.call(url+"/archive-reviews?status=pending_review")["items"]
+            detail = console.call(url+"/archive-reviews/item?"+urllib.parse.urlencode({"event":pending["event"]}))
+            assert "quiet-orbit" in detail["source"]["text"] and detail["ticket"] is None
+            for path,body in [(url+"/messages",{"id":"no-delivery","text":"hello"}),("/api/lifecycle",{"active":True}),
+                    ("/api/profiles",{}),("/platforms/telegram",{}),("/gateway/messages",{}),(url+"/archive-reviews/item",{})]:
+                try:
+                    console.call(path,body)
+                except urllib.error.HTTPError as error:
+                    assert error.code in (404,405), (path,error.code)
+                else:
+                    raise RuntimeError(f"Shadow unexpectedly mounted {path} for writing")
+            subprocess.run([host,"launch"],env=env,timeout=10,check=True,capture_output=True)
+            different = dict(env,AIONEMA_DATA=str(root/"unrelated"))
+            wrong = subprocess.run([host,"launch"],env=different,timeout=10,capture_output=True)
+            assert wrong.returncode != 0 and not (root/"unrelated").exists()
+            console.call("/api/logout",{})
+        finally:
+            stop(process)
+
+
 def native(package):
     sidecar = package.with_name(package.name + ".sha256")
     manifest = sidecar if sidecar.exists() else package.with_name("SHA256SUMS")
@@ -277,6 +344,7 @@ def native(package):
         importer = folder / ("aionema-import.exe" if os.name == "nt" else "aionema-import")
         assert "aionema-import plan" in subprocess.check_output([importer, "--help"], text=True)
         check_society([str(society)], str(folder / "examples" / "recall-policy.wasm"))
+        check_continuity(exe, importer, tmp)
         port = free_port()
         env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(tmp / "life data"), AIONEMA_NO_BROWSER="1")
         env.pop("AIONEMA_ADMIN_TOKEN", None)

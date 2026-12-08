@@ -348,7 +348,7 @@ impl Ledger {
     }
 }
 
-/// A verified source is still attributed inherited material. No platform observation or receipt is issued.
+/// Verification records a source attribution without synthesizing a platform observation or receipt.
 fn project(
     tx: &Transaction<'_>,
     state: &mut Snapshot,
@@ -368,6 +368,7 @@ fn project(
         return Err(StoreError::Stale);
     }
     let speaker = archive_speaker(&archive.namespace, item, &archive.mapped_actor)?;
+    let (kind, basis) = attribution(state, item, vec![archive.event.clone()]);
     let e = Event {
         version: EVENT_VERSION,
         id: id.clone(),
@@ -375,10 +376,7 @@ fn project(
         speaker: speaker.clone(),
         platform_time: item.source_time_ms,
         text: item.text.clone(),
-        kind: EventKind::Inherited {
-            category: item.category.clone(),
-            parents: vec![archive.event.clone()],
-        },
+        kind,
     };
     state.subject.events.insert(id.clone(), e);
     state
@@ -387,8 +385,8 @@ fn project(
     state
         .subject
         .library
-        .inherit(Learned {
-            basis: Basis::Inherited,
+        .import_attributed(Learned {
+            basis,
             id: format!("archive-{native_key}"),
             scope: scope.clone(),
             speaker,

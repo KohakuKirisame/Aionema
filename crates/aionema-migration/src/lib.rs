@@ -2,6 +2,7 @@
 mod backup;
 mod bundle;
 mod canonical;
+pub mod continuity;
 mod exchange;
 mod instance;
 mod portable_zip;

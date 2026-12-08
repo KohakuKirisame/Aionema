@@ -9,7 +9,7 @@ use axum::{
 use std::{
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
@@ -95,13 +95,32 @@ pub fn local(addr: SocketAddr) -> SocketAddr {
     };
     SocketAddr::new(ip, addr.port())
 }
+pub fn instance_marker(data: &Path, life: aionema_life::LifeId) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"aionema-local-launcher-v1\0");
+    hash.update(life.to_string().as_bytes());
+    hash.update(data.canonicalize()?.as_os_str().as_encoded_bytes());
+    Ok(format!("{:x}", hash.finalize()))
+}
 pub fn healthy(addr: SocketAddr) -> bool {
-    fn fetch(addr: SocketAddr) -> Option<bool> {
+    health_probe(addr, None)
+}
+pub fn serving_data(addr: SocketAddr, data: &Path) -> bool {
+    let marker = (|| {
+        let ledger = aionema_runtime::store::Ledger::open_read_only(super::life_path(data)).ok()?;
+        instance_marker(data, ledger.snapshot().ok()?.birth().life_id).ok()
+    })();
+    marker.is_some_and(|m| health_probe(addr, Some(&m)))
+}
+fn health_probe(addr: SocketAddr, marker: Option<&str>) -> bool {
+    fn fetch(addr: SocketAddr, marker: Option<&str>) -> Option<bool> {
         let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+        let query = marker.map(|v| format!("?instance={v}")).unwrap_or_default();
         write!(
             stream,
-            "GET /health HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+            "GET /health{query} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
         )
         .ok()?;
         let mut response = String::new();
@@ -109,10 +128,13 @@ pub fn healthy(addr: SocketAddr) -> bool {
         let (head, body) = response.split_once("\r\n\r\n")?;
         let data: serde_json::Value = serde_json::from_str(body).ok()?;
         Some(
-            head.starts_with("HTTP/1.1 200 ") && data["app"] == "aionema" && data["status"] == "ok",
+            head.starts_with("HTTP/1.1 200 ")
+                && data["app"] == "aionema"
+                && data["status"] == "ok"
+                && (marker.is_none() || data["same_instance"] == true),
         )
     }
-    fetch(local(addr)).unwrap_or(false)
+    fetch(local(addr), marker).unwrap_or(false)
 }
 pub fn open_browser(addr: SocketAddr) {
     if std::env::var_os("AIONEMA_NO_BROWSER").is_some() {

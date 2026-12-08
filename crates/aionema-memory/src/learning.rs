@@ -74,6 +74,8 @@ pub enum Basis {
     Inference,
     ResearchEdit,
     Inherited,
+    /// The registered predecessor received this attributed message.
+    Continued,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -135,12 +137,20 @@ impl Library {
     }
 
     pub fn inherit(&mut self, item: Learned) -> Result<(), &'static str> {
+        if item.basis != Basis::Inherited {
+            return Err("invalid inherited projection");
+        }
+        self.import_attributed(item)
+    }
+
+    /// Record the projection of an archive item with its explicitly assigned history basis.
+    pub fn import_attributed(&mut self, item: Learned) -> Result<(), &'static str> {
         if item.version != 1
-            || item.basis != Basis::Inherited
+            || !matches!(item.basis, Basis::Inherited | Basis::Continued)
             || item.evidence.is_empty()
             || self.get(&item.scope, &item.id).is_some()
         {
-            return Err("invalid or duplicate inherited projection");
+            return Err("invalid or duplicate archive projection");
         }
         self.versions.push(item);
         Ok(())

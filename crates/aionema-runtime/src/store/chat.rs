@@ -164,7 +164,7 @@ impl Snapshot {
             }
             let (kind, display, message) = match &e.kind {
                 EventKind::Message { display, .. } => ("message", display.as_str(), true),
-                EventKind::Inherited { category, .. } => {
+                EventKind::Inherited { category, .. } | EventKind::Continued { category, .. } => {
                     (category.as_str(), e.speaker.as_str(), false)
                 }
                 _ => continue,
@@ -224,19 +224,7 @@ pub(crate) fn native_fact(f: &aionema_memory::Fact) -> Learned {
 
 impl Ledger {
     pub fn grant_chat_scope(&mut self, grant: Grant, clock: &impl Clock) -> Result<()> {
-        if [
-            &grant.scope.platform,
-            &grant.scope.account,
-            &grant.scope.conversation,
-        ]
-        .iter()
-        .any(|v| v.trim().is_empty())
-            || grant
-                .scope
-                .topic
-                .as_ref()
-                .is_some_and(|s| s.trim().is_empty())
-        {
+        if !grant.scope.is_complete() {
             return Err(Error::Scope.into());
         }
         self.change(clock, "grant_chat_scope", |_, s, _| {

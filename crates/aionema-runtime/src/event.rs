@@ -34,6 +34,11 @@ pub enum EventKind {
         category: String,
         parents: Vec<String>,
     },
+    /// An attributed source message received by the registered predecessor.
+    Continued {
+        category: String,
+        parents: Vec<String>,
+    },
     ResearchRevision {
         item: String,
         experiment: String,

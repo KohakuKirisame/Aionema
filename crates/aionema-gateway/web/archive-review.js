@@ -42,7 +42,7 @@
   async function showList(focus = false) {
     const n = ++sequence,
       filter = $("archive-review-filter").value;
-    $("archive-review-title").textContent = "旧档核实";
+    $("archive-review-title").textContent = store.continuity ? "收件记录" : "旧档核实";
     $("archive-review-index").hidden = false;
     $("archive-review-item").hidden = true;
     replace("archive-review-item");
@@ -155,7 +155,7 @@
     rowToFocus = event;
     $("archive-review-index").hidden = true;
     $("archive-review-item").hidden = false;
-    $("archive-review-title").textContent = "检查旧消息";
+    $("archive-review-title").textContent = store.continuity ? "旧消息原文" : "检查旧消息";
     $("archive-review-title").focus();
     replace("archive-review-item");
     setStatus("正在读取原文与来源…");
@@ -171,6 +171,14 @@
         el("span", names[r.status], "kind"),
       );
       const raw = el("blockquote", x.source.text, "archive-text");
+      if (store.continuity) {
+        replace("archive-review-item", head, raw, showSource(x.source),
+          ...(x.history.length ? [showHistory(x.history)] : []),
+          button("返回列表", () => showList(true)));
+        setStatus(verified ? "原档已核实收件。" : r.status === "pending_review"
+          ? "原档的收件经过仍待核实。" : "原档的收件核实已撤销。");
+        return;
+      }
       const form = el("form", undefined, "fields");
       const label = el("label", verified ? "撤销原因" : "核实依据");
       const reason = el("textarea");

@@ -66,3 +66,34 @@ Copy the actual LifeId, source key and authorized destination from the first two
 `only` selects source keys and their dependencies. `exclude` omits particular objects. Missing dependencies appear in the review. An optional per-route `actors` map connects verified source person IDs to native speakers. Display names do not establish identity.
 
 To give a new life a persona, prepare a native birth profile with `name`, `source` and `grants`. Run `aionema-import init life.db birth.json` inside a new data directory. Map the `persona-library` source, set `birth_persona` to the item key printed by `inspect`, then review and apply before starting the host. The new life receives group or direct guidance according to the current audience. An active life can retain a persona as an archive record. Online account handover is a separate operation.
+
+<a id="offline-continuity"></a>
+
+## Keep an identity across sealed backups
+
+For offline continuity, identify the previous deployment and source instance and record how you matched them. The first confirmed enrollment creates a LifeId. Later snapshots reuse it. Confirmed incoming messages retain their historical attribution, independent knowledge keeps its provenance, and messages with uncertain receipt remain in the administrator archive.
+
+Inspect a sealed ZIP or instance directory containing the primary database. Create a private custody directory with `mkdir -m 700 custody` on Unix or a private user directory on Windows. Save a declaration as `declaration.json`. Its watermark is the operator's nonnegative sequence number for that source. Advance it for new content.
+
+```json
+{"deployment":"observatory","source_id":"receiver-a","operator":"local-admin","evidence":"Matched the instance and account in the sealed deployment inventory.","watermark":125}
+```
+
+For the first enrollment, supply a `rooms.json` with a `name` and the `routes` format described above. Use the actual source keys from inspection. Each route declares a source audience and a destination. Optional `only` and `exclude` lists select entries. Review any new receive-only scopes before the first LifeId is issued.
+
+```sh
+./aionema-import continuity-plan ./custody ./sealed.zip declaration.json rooms.json
+./aionema-import continuity-apply ./custody ./sealed.zip declaration.json rooms.json RECEIPT
+```
+
+Replace `RECEIPT` with the preview's `receipt`, valid for 15 minutes. Keep the custody root, deployment and source ID for subsequent sealed inputs. Review their watermark, hashes, scopes and conflicts. If the result of a submission is unknown, plan again to find its registered LifeId. A replay of the same accepted input preserves its revision. Source erasures remain effective.
+
+Open the reported `data_directory` in the shadow console on a separate port.
+
+```sh
+AIONEMA_DATA="/path/from/data_directory" AIONEMA_LISTEN="127.0.0.1:8788" ./aionema serve
+```
+
+Administrators can inspect room material, the source declaration, current watermark and fingerprints. The ledger remains staged. A live platform cutover requires separate evidence that the old writer stopped, the final increment arrived and sending authority transferred. [Synthetic backup](../../crates/aionema-migration/tests/fixtures/instance-v149.zip)
+
+![Offline shadow console](../../assets/screens/continuity.png)

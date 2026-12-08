@@ -57,11 +57,20 @@ pub fn life_path(data: &Path) -> PathBuf {
     data.join("life.db")
 }
 
+fn existing_console_ledger(path: &Path) -> Result<Ledger, HostError> {
+    let read = Ledger::open_read_only(path)?;
+    if read.snapshot()?.is_shadow() {
+        return Ok(read);
+    }
+    drop(read);
+    Ok(Ledger::open(path)?)
+}
+
 pub fn initialize(data: &Path, admin_token: Option<&str>) -> Result<Option<String>, HostError> {
     config::private_dir(data)?;
     let path = life_path(data);
     let mut ledger = if path.exists() {
-        Ledger::open(&path)?
+        existing_console_ledger(&path)?
     } else {
         let profile = BirthProfile {
             name: "Aster".into(),
@@ -73,19 +82,29 @@ pub fn initialize(data: &Path, admin_token: Option<&str>) -> Result<Option<Strin
         };
         match Ledger::create(&path, profile, &WallClock, Gate::Relevant) {
             Ok(v) => v,
-            Err(StoreError::Occupied) => Ledger::open(&path)?,
+            Err(StoreError::Occupied) => existing_console_ledger(&path)?,
             Err(e) => return Err(e.into()),
         }
     };
-    if ledger.snapshot()?.lifecycle() == Lifecycle::Staged {
+    let snapshot = ledger.snapshot()?;
+    if !snapshot.is_shadow() && snapshot.lifecycle() == Lifecycle::Staged {
         ledger.transition(Lifecycle::Active, &WallClock)?;
     }
     let mut settings = config::Settings::open(&config::Settings::path(data))?;
-    settings.with_registry(&mut ledger, None, |_, _, _| Ok(()))?;
+    if !snapshot.is_shadow() {
+        settings.with_registry(&mut ledger, None, |_, _, _| Ok(()))?;
+    }
     settings.bootstrap(admin_token)
 }
 
 fn attributed(item: &aionema_runtime::Learned, text: String, question: &str) -> String {
+    if item.basis == aionema_runtime::LearningBasis::Continued {
+        return if question.is_ascii() {
+            format!("The earlier instance's record says: {text}")
+        } else {
+            format!("旧主体的记录里写着：{text}")
+        };
+    }
     if item.basis == aionema_runtime::LearningBasis::Inherited {
         if question.is_ascii() {
             format!("According to the imported record, {text}")

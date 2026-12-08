@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(rename_all = "snake_case")]
 pub enum IdentityMode {
     Birth,
+    Continue,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Lineage {
@@ -158,7 +159,11 @@ fn check_batch(s: &Snapshot, b: &Batch) -> Result<()> {
     ) {
         return Err(StoreError::Inactive);
     }
-    if b.genesis.is_some() != b.lineage.is_some() {
+    if b.genesis.is_some()
+        != b.lineage
+            .as_ref()
+            .is_some_and(|l| l.mode == IdentityMode::Birth)
+    {
         return Err(bad("a birth prior requires an explicit identity origin"));
     }
     let all: BTreeSet<_> = b.items.iter().map(|r| &r.item.key).collect();
@@ -211,7 +216,7 @@ fn lineage(db: &Connection) -> Result<Option<Lineage>> {
 }
 fn validate_origin(db: &Connection, s: &Snapshot, b: &Batch, schema: bool) -> Result<()> {
     if let Some(origin) = &b.lineage {
-        if origin.source != b.namespace || b.genesis.is_none() {
+        if origin.source != b.namespace {
             return Err(bad("invalid archive lineage"));
         }
         let old = if schema { lineage(db)? } else { None };
@@ -247,7 +252,14 @@ fn validate_origin(db: &Connection, s: &Snapshot, b: &Batch, schema: bool) -> Re
     }
     Ok(())
 }
-fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
+pub(super) fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
+    if s.is_shadow()
+        != b.lineage
+            .as_ref()
+            .is_some_and(|l| l.mode == IdentityMode::Continue)
+    {
+        return Err(StoreError::Shadow);
+    }
     check_batch(s, b)?;
     let schema: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let review_schema = schema >= 10;
@@ -259,7 +271,8 @@ fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impact> {
     let mut available: BTreeMap<&str, (Scope, Option<String>, bool)> = BTreeMap::new();
     let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for e in s.subject.events.values() {
-        if let EventKind::Inherited { parents, .. } = &e.kind {
+        if let EventKind::Inherited { parents, .. } | EventKind::Continued { parents, .. } = &e.kind
+        {
             for p in parents {
                 dependents.entry(p).or_default().push(&e.id);
             }
@@ -416,6 +429,9 @@ impl Ledger {
     pub fn preview_import(&self, batch: &Batch) -> Result<Impact> {
         let tx = self.connection.unchecked_transaction()?;
         let s = Self::read(&tx)?;
+        if s.is_shadow() {
+            return Err(StoreError::Shadow);
+        }
         let plan = evaluate(&tx, &s, batch)?;
         tx.commit()?;
         Ok(plan)
@@ -491,68 +507,7 @@ impl Ledger {
             if plan.receipt != confirmed {
                 return Err(StoreError::Stale);
             }
-            let mut changed = false;
-            if let Some(origin) = &batch.lineage {
-                let added = tx.execute(
-                    "INSERT OR IGNORE INTO archive_origin VALUES(1,?1)",
-                    [serde_json::to_string(origin)?],
-                )?;
-                changed = added > 0;
-            }
-            let mut checked = BTreeSet::new();
-            for (row, result) in batch.items.iter().zip(&plan.results) {
-                let writes_item = result.decision.adds() || result.decision == Decision::Tombstone;
-                let duplicate_message = result.decision == Decision::Duplicate
-                    && row.item.category == "legacy-message" && row.item.status != Status::Deleted;
-                if !writes_item && !duplicate_message {
-                    continue;
-                }
-                if checked.insert(serde_json::to_string(&row.scope)?) {
-                    editor::writable(tx, &row.scope, at)?;
-                    if let Some(who) = operator {
-                        editor::importable(tx, state, who, &row.scope, at)?;
-                    }
-                }
-                if writes_item {
-                    apply_item(tx, state, batch, images, row, result, at)?;
-                    changed = true;
-                }
-                // A later backup can contain the very same row. Its file fingerprint must
-                // inherit this source's review and erasure under a future namespace.
-                let identities = review::source_fingerprints(batch, &row.item)?;
-                if !identities.is_empty() {
-                    let owner = key(&batch.namespace, &row.item.key)?;
-                    for fingerprint in identities {
-                        changed |= tx.execute(
-                            "INSERT OR IGNORE INTO archive_message_sources(fingerprint,key_hash) VALUES(?1,?2)",
-                            params![fingerprint,owner],
-                        )? != 0;
-                    }
-                }
-            }
-            if let Some(k) = batch
-                .genesis
-                .as_ref()
-                .filter(|_| state.subject.persona.is_none())
-            {
-                let (row, result) = batch
-                    .items
-                    .iter()
-                    .zip(&plan.results)
-                    .find(|(row, _)| &row.item.key == k)
-                    .ok_or(StoreError::Format)?;
-                let persona = row.item.persona.clone().ok_or(StoreError::Format)?;
-                state.subject.persona =
-                    Some((result.event.clone().ok_or(StoreError::Format)?, persona));
-                changed = true;
-            }
-            if let Some(policy) = &mut state.attention {
-                policy.remeasure(&state.subject, tx)?;
-            }
-            tx.execute(
-                "INSERT INTO archive_batches VALUES(?1,?2)",
-                params![confirmed, plan.batch_sha256],
-            )?;
+            let changed = write_plan(tx, state, batch, images, &plan, operator, at)?;
             Ok((plan, changed))
         })
     }
@@ -560,7 +515,11 @@ impl Ledger {
     /// Check the receipt before opening an older ledger for schema migration.
     pub fn verify_import_receipt(&self, batch: &Batch, confirmed: &str) -> Result<()> {
         let tx = self.connection.unchecked_transaction()?;
-        let plan = evaluate(&tx, &Self::read(&tx)?, batch)?;
+        let s = Self::read(&tx)?;
+        if s.is_shadow() {
+            return Err(StoreError::Shadow);
+        }
+        let plan = evaluate(&tx, &s, batch)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if plan.receipt != confirmed
             && !(version >= 9 && recorded(&tx, confirmed, &plan.batch_sha256)?)
@@ -572,12 +531,96 @@ impl Ledger {
     }
 }
 
+pub(super) fn write_plan(
+    tx: &Transaction<'_>,
+    state: &mut Snapshot,
+    batch: &Batch,
+    images: &BTreeMap<String, Vec<u8>>,
+    plan: &Impact,
+    operator: Option<&editor::EditorIdentity>,
+    at: i64,
+) -> Result<bool> {
+    let mut changed = false;
+    if let Some(origin) = &batch.lineage {
+        let added = tx.execute(
+            "INSERT OR IGNORE INTO archive_origin VALUES(1,?1)",
+            [serde_json::to_string(origin)?],
+        )?;
+        changed = added > 0;
+    }
+    let mut checked = BTreeSet::new();
+    for (row, result) in batch.items.iter().zip(&plan.results) {
+        let writes_item = result.decision.adds() || result.decision == Decision::Tombstone;
+        let duplicate_message = result.decision == Decision::Duplicate
+            && row.item.category == "legacy-message"
+            && row.item.status != Status::Deleted;
+        if !writes_item && !duplicate_message {
+            continue;
+        }
+        if checked.insert(serde_json::to_string(&row.scope)?) {
+            editor::writable(tx, &row.scope, at)?;
+            if let Some(who) = operator {
+                editor::importable(tx, state, who, &row.scope, at)?;
+            }
+        }
+        if writes_item {
+            apply_item(tx, state, batch, images, row, result, at)?;
+            changed = true;
+        }
+        // A later backup can contain the very same row. Its file fingerprint must
+        // inherit this source's review and erasure under a future namespace.
+        let identities = review::source_fingerprints(batch, &row.item)?;
+        if !identities.is_empty() {
+            let owner = key(&batch.namespace, &row.item.key)?;
+            for fingerprint in identities {
+                changed |= tx.execute(
+                    "INSERT OR IGNORE INTO archive_message_sources(fingerprint,key_hash) VALUES(?1,?2)",
+                    params![fingerprint,owner],
+                )? != 0;
+            }
+        }
+    }
+    if let Some(k) = batch
+        .genesis
+        .as_ref()
+        .filter(|_| state.subject.persona.is_none())
+    {
+        let (row, result) = batch
+            .items
+            .iter()
+            .zip(&plan.results)
+            .find(|(row, _)| &row.item.key == k)
+            .ok_or(StoreError::Format)?;
+        let persona = row.item.persona.clone().ok_or(StoreError::Format)?;
+        state.subject.persona = Some((result.event.clone().ok_or(StoreError::Format)?, persona));
+        changed = true;
+    }
+    if let Some(policy) = &mut state.attention {
+        policy.remeasure(&state.subject, tx)?;
+    }
+    tx.execute(
+        "INSERT INTO archive_batches VALUES(?1,?2)",
+        params![plan.receipt, plan.batch_sha256],
+    )?;
+    Ok(changed)
+}
+
 fn recorded(db: &Connection, receipt: &str, batch_hash: &str) -> Result<bool> {
     Ok(db.query_row(
         "SELECT EXISTS(SELECT 1 FROM archive_batches WHERE receipt=?1 AND batch_hash=?2)",
         params![receipt, batch_hash],
         |r| r.get(0),
     )?)
+}
+
+/// Only an individually admitted original message can become part of the old subject's history.
+fn attribution(state: &Snapshot, item: &Material, parents: Vec<String>) -> (EventKind, Basis) {
+    let category = item.category.clone();
+    if state.is_shadow() && category == "legacy-message" {
+        (EventKind::Continued { category, parents }, Basis::Continued)
+    } else {
+        (EventKind::Inherited { category, parents }, Basis::Inherited)
+    }
 }
 
 fn apply_item(
@@ -636,19 +679,17 @@ fn apply_item(
     } else {
         &item.title
     };
-    let inherited = Event {
+    let (kind, basis) = attribution(state, item, parents);
+    let imported = Event {
         version: EVENT_VERSION,
         id: event.into(),
         scope: row.scope.clone(),
         speaker: speaker.clone(),
         platform_time: item.source_time_ms,
         text: text.clone(),
-        kind: EventKind::Inherited {
-            category: item.category.clone(),
-            parents,
-        },
+        kind,
     };
-    state.subject.events.insert(event.into(), inherited);
+    state.subject.events.insert(event.into(), imported);
     state
         .subject
         .log(at, event, Stage::Imported, evidence.clone());
@@ -670,7 +711,7 @@ fn apply_item(
             None
         };
         let learned = Learned {
-            basis: Basis::Inherited,
+            basis,
             id: format!("archive-{native_key}"),
             scope: row.scope.clone(),
             speaker,
@@ -682,7 +723,11 @@ fn apply_item(
             evidence,
             media,
         };
-        state.subject.library.inherit(learned).map_err(bad)?;
+        state
+            .subject
+            .library
+            .import_attributed(learned)
+            .map_err(bad)?;
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! Command-line intake uses local files, a private SQLite staging copy and a review receipt.
 use aionema_life::{BirthProfile, Scope};
 use aionema_migration::{
-    Error, Result, export_personality, inspect_file,
+    Error, Result, continuity, export_personality, inspect_file,
     transfer::{self, Mapping},
 };
 use aionema_runtime::{Clock, Gate, store::Ledger};
@@ -11,7 +11,18 @@ use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const HELP: &str = "aionema-import inspect FILE [--details]\naionema-import init NEW_LEDGER BIRTH.json\naionema-import scopes LEDGER\naionema-import plan LEDGER FILE MAPPING.json\naionema-import apply LEDGER FILE MAPPING.json RECEIPT\naionema-import list LEDGER SCOPE.json\naionema-import record LEDGER SCOPE.json EVENT\naionema-import export-persona LEDGER SCOPE.json EVENT";
+const HELP: &str = concat!(
+    "aionema-import inspect FILE [--details]\n",
+    "aionema-import init NEW_LEDGER BIRTH.json\n",
+    "aionema-import scopes LEDGER\n",
+    "aionema-import plan LEDGER FILE MAPPING.json\n",
+    "aionema-import apply LEDGER FILE MAPPING.json RECEIPT\n",
+    "aionema-import continuity-plan CUSTODY SOURCE DECLARATION.json MAPPING.json\n",
+    "aionema-import continuity-apply CUSTODY SOURCE DECLARATION.json MAPPING.json RECEIPT\n",
+    "aionema-import list LEDGER SCOPE.json\n",
+    "aionema-import record LEDGER SCOPE.json EVENT\n",
+    "aionema-import export-persona LEDGER SCOPE.json EVENT",
+);
 struct Now;
 impl Clock for Now {
     fn now(&self) -> i64 {
@@ -81,6 +92,17 @@ fn run(a: &[String]) -> Result<Value> {
                 &Now,
             )?)?)
         }
+        ["continuity-plan", custody, source, declaration, mapping] => {
+            continuity_command(custody, source, declaration, mapping, None)
+        }
+        [
+            "continuity-apply",
+            custody,
+            source,
+            declaration,
+            mapping,
+            receipt,
+        ] => continuity_command(custody, source, declaration, mapping, Some(receipt)),
         ["list", db, scope] => {
             let db = Ledger::open_read_only(db)?;
             let scope: Scope = read_json(scope)?;
@@ -106,6 +128,23 @@ fn run(a: &[String]) -> Result<Value> {
         }
         _ => Err(Error::Invalid(HELP)),
     }
+}
+
+fn continuity_command(
+    custody: &str,
+    source: &str,
+    declaration: &str,
+    mapping: &str,
+    receipt: Option<&str>,
+) -> Result<Value> {
+    Ok(serde_json::to_value(continuity::run(
+        Path::new(custody),
+        Path::new(source),
+        read_json(declaration)?,
+        read_json(mapping)?,
+        receipt,
+        &Now,
+    )?)?)
 }
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();

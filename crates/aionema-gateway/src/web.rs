@@ -30,27 +30,47 @@ use subtle::ConstantTimeEq;
 #[derive(Clone)]
 pub struct App {
     pub data: PathBuf,
+    shadow: bool,
+    instance_marker: String,
     serial: Arc<tokio::sync::Mutex<()>>,
     bridge: Option<[u8; 32]>,
     platforms: Arc<platforms::Platforms>,
 }
 impl App {
     pub fn new(data: PathBuf, gateway_token: Option<String>) -> Result<Self, HostError> {
+        let db = Ledger::open_read_only(life_path(&data))?;
+        let snapshot = db.snapshot()?;
+        let shadow = snapshot.is_shadow();
+        let instance_marker = crate::launch::instance_marker(&data, snapshot.birth().life_id)?;
+        let gateway_token = if shadow { None } else { gateway_token };
         if gateway_token.as_ref().is_some_and(|s| s.len() < 24) {
             return Err(HostError::Bad("adapter token needs at least 24 characters"));
         }
         Ok(Self {
             data,
+            shadow,
+            instance_marker,
             serial: Default::default(),
-            platforms: Arc::new(platforms::Platforms::environment()?),
+            platforms: Arc::new(if shadow {
+                platforms::Platforms::default()
+            } else {
+                platforms::Platforms::environment()?
+            }),
             bridge: gateway_token.map(|s| Sha256::digest(s).into()),
         })
+    }
+    pub fn is_shadow(&self) -> bool {
+        self.shadow
     }
     fn settings(&self) -> Result<config::Settings, HostError> {
         config::Settings::open(&config::Settings::path(&self.data))
     }
     pub(crate) fn ledger(&self) -> Result<Ledger, HostError> {
-        Ok(Ledger::open(life_path(&self.data))?)
+        if self.shadow {
+            Ok(Ledger::open_read_only(life_path(&self.data))?)
+        } else {
+            Ok(Ledger::open(life_path(&self.data))?)
+        }
     }
 }
 
@@ -218,7 +238,9 @@ async fn logout(
 ) -> Result<Response, HostError> {
     let session = cookie(&h).ok_or(HostError::Unauthorized)?.to_owned();
     blocking(move || {
-        app.ledger()?.disable_editor(&who, None)?;
+        if !app.shadow {
+            app.ledger()?.disable_editor(&who, None)?;
+        }
         app.settings()?.logout(&session)
     })
     .await?;
@@ -235,10 +257,21 @@ async fn state(
     State(app): State<App>,
     Extension(op): Extension<config::Operator>,
 ) -> Result<Json<Value>, HostError> {
-    blocking(move ||{
-        let ledger=app.ledger()?;let s=ledger.snapshot()?;
-        Ok(Json(json!({"operator":op,"life":s.birth().life_id,"name":s.birth().profile.name,"lifecycle":s.lifecycle(),
-            "rooms":rooms(&ledger)?,"profiles":app.settings()?.profiles()?,"platforms":app.platforms.accounts()})))
+    blocking(move || {
+        let ledger = app.ledger()?;
+        let snapshot = ledger.snapshot()?;
+        let mut continuity = json!(ledger.continuity_status()?);
+        if let Some(number) = continuity.pointer("/latest/watermark").and_then(Value::as_u64) {
+            continuity["latest"]["watermark"] = json!(number.to_string());
+        }
+        let profiles = if app.shadow {
+            json!({"items":[],"by_room":{},"versions":{}})
+        } else {
+            app.settings()?.profiles()?
+        };
+        Ok(Json(json!({"operator":op,"life":snapshot.birth().life_id,"name":snapshot.birth().profile.name,
+            "lifecycle":snapshot.lifecycle(),"rooms":rooms(&ledger)?,"profiles":profiles,
+            "platforms":app.platforms.accounts(),"continuity":continuity})))
     }).await
 }
 #[derive(Deserialize)]
@@ -398,7 +431,11 @@ async fn detail(
             .collect();
         let mut archives = vec![];
         for e in &evidence {
-            if matches!(e.kind, aionema_runtime::EventKind::Inherited { .. }) {
+            if matches!(
+                e.kind,
+                aionema_runtime::EventKind::Inherited { .. }
+                    | aionema_runtime::EventKind::Continued { .. }
+            ) {
                 if let Some(record) = ledger.archive_record(&scope, &e.id)? {
                     archives.push(record);
                 }
@@ -732,27 +769,53 @@ async fn confirm(
     })
     .await
 }
+#[derive(Deserialize)]
+struct HealthQuery {
+    instance: Option<String>,
+}
+
+async fn health(State(app): State<App>, Query(query): Query<HealthQuery>) -> Json<Value> {
+    let mut health = json!({"app":"aionema","status":"ok","version":env!("CARGO_PKG_VERSION")});
+    if let Some(marker) = query.instance {
+        health["same_instance"] = json!(marker == app.instance_marker);
+    }
+    Json(health)
+}
+
 pub fn router(app: App) -> Router {
-    let protected = Router::new()
+    let queries = Router::new()
         .route("/api/state", get(state))
         .route("/api/logout", post(logout))
-        .route("/api/lifecycle", post(change_life))
-        .route("/api/rooms", post(add_room))
-        .route("/api/rooms/{room}/messages", get(conversation).post(send))
+        .route("/api/rooms/{room}/messages", get(conversation))
         .route("/api/rooms/{room}/reply-sources", get(reply_sources))
         .route("/api/rooms/{room}/catalog", get(catalog))
         .route("/api/rooms/{room}/catalog/{id}", get(detail))
         .route("/api/rooms/{room}/media/{digest}", get(media))
-        .route("/api/profiles", post(save_profile))
-        .route("/api/profiles/active", post(select_profile))
-        .merge(binding::routes())
-        .merge(intake::routes())
-        .merge(learning_settings::routes())
-        .merge(archive_review::routes())
-        .merge(reflection::routes())
-        .merge(social::routes())
-        .merge(research::routes())
-        .route_layer(middleware::from_fn_with_state(app.clone(), admin));
+        .merge(archive_review::routes(app.shadow));
+    let protected = if app.shadow {
+        queries
+    } else {
+        queries
+            .route("/api/lifecycle", post(change_life))
+            .route("/api/rooms", post(add_room))
+            .route("/api/rooms/{room}/messages", post(send))
+            .route("/api/profiles", post(save_profile))
+            .route("/api/profiles/active", post(select_profile))
+            .merge(binding::routes())
+            .merge(intake::routes())
+            .merge(learning_settings::routes())
+            .merge(reflection::routes())
+            .merge(social::routes())
+            .merge(research::routes())
+    }
+    .route_layer(middleware::from_fn_with_state(app.clone(), admin));
+    let ingress = if app.shadow {
+        Router::new()
+    } else {
+        platforms::routes()
+            .route("/gateway/messages", post(ingress))
+            .route("/gateway/receipts", post(confirm))
+    };
     Router::new()
         .route(
             "/",
@@ -813,16 +876,9 @@ pub fn router(app: App) -> Router {
             }),
         )
         .route("/source", get(crate::launch::source))
-        .route(
-            "/health",
-            get(|| async {
-                Json(json!({"app":"aionema","status":"ok","version":env!("CARGO_PKG_VERSION")}))
-            }),
-        )
+        .route("/health", get(health))
         .route("/api/login", post(login))
-        .route("/gateway/messages", post(ingress))
-        .route("/gateway/receipts", post(confirm))
-        .merge(platforms::routes())
+        .merge(ingress)
         .merge(protected)
         .layer(DefaultBodyLimit::max(3 * 1024 * 1024))
         .layer(middleware::map_response(secure))

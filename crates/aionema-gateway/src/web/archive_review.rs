@@ -65,7 +65,7 @@ async fn detail(
         let db=app.ledger()?;let scope=resolve(&db,&room)?;
         let detail=db.archive_review(&scope,&q.event)?.ok_or(HostError::NotFound)?;
         let material=&detail.archive.material;
-        let grant=ticket(&who,db.snapshot()?.birth().life_id,&scope,&detail.review)?;
+        let grant=if app.is_shadow(){None}else{Some(ticket(&who,db.snapshot()?.birth().life_id,&scope,&detail.review)?)};
         Ok(Json(json!({"review":detail.review,"history":detail.history,"ticket":grant,
             "source":{"text":material.text,"key":material.key,"actor":material.actor,"at":material.source_time_ms,
                 "original":material.metadata,"namespace":detail.archive.namespace,"sha256":detail.archive.archive_sha256}})))
@@ -109,11 +109,13 @@ async fn change(
     })
     .await
 }
-pub(super) fn routes() -> Router<App> {
-    Router::new()
+pub(super) fn routes(shadow: bool) -> Router<App> {
+    let queries = Router::new()
         .route("/api/rooms/{room}/archive-reviews", get(list))
-        .route(
-            "/api/rooms/{room}/archive-reviews/item",
-            get(detail).post(change),
-        )
+        .route("/api/rooms/{room}/archive-reviews/item", get(detail));
+    if shadow {
+        queries
+    } else {
+        queries.route("/api/rooms/{room}/archive-reviews/item", post(change))
+    }
 }

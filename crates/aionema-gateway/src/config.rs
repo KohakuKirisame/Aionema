@@ -136,22 +136,24 @@ impl Settings {
         )? {
             return Ok(false);
         }
-        let mut query = tx.prepare("SELECT lower(hex(digest)) FROM sessions WHERE name=?1")?;
-        let logins = query
-            .query_map([name], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        drop(query);
-        for login in logins {
-            ledger.disable_editor(
-                &aionema_runtime::store::editor::EditorIdentity {
-                    operator: name.into(),
-                    login,
-                    expected_branch: None,
-                },
-                None,
-            )?;
+        if !ledger.snapshot()?.is_shadow() {
+            let mut query = tx.prepare("SELECT lower(hex(digest)) FROM sessions WHERE name=?1")?;
+            let logins = query
+                .query_map([name], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(query);
+            for login in logins {
+                ledger.disable_editor(
+                    &aionema_runtime::store::editor::EditorIdentity {
+                        operator: name.into(),
+                        login,
+                        expected_branch: None,
+                    },
+                    None,
+                )?;
+            }
+            ledger.revoke_research_operator(name)?;
         }
-        ledger.revoke_research_operator(name)?;
         tx.execute("DELETE FROM operators WHERE name=?1", [name])?;
         tx.commit()?;
         Ok(true)

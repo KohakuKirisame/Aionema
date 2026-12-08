@@ -12,6 +12,12 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
         return Ok(());
     }
     let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    migrate_tx(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(super) fn migrate_tx(tx: &Transaction<'_>) -> Result<()> {
     let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version == 1 {
         tx.execute_batch("
@@ -36,28 +42,30 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<()> {
             PRIMARY KEY(scope,digest)); PRAGMA user_version=3;")?;
     }
     if version <= 3 {
-        super::editor::migrate(&tx)?;
+        super::editor::migrate(tx)?;
     }
     if version <= 4 {
         tx.execute_batch("CREATE TABLE platform_ingress(event TEXT PRIMARY KEY,scope TEXT NOT NULL,fingerprint TEXT NOT NULL); CREATE TABLE platform_media(scope TEXT NOT NULL,digest TEXT NOT NULL,kind TEXT NOT NULL,handle TEXT NOT NULL,
             PRIMARY KEY(scope,digest),FOREIGN KEY(scope,digest) REFERENCES chat_media(scope,digest) ON DELETE CASCADE); PRAGMA user_version=5;")?;
     }
     if version <= 5 {
-        super::reflection::migrate(&tx)?;
+        super::reflection::migrate(tx)?;
     } else if version > SCHEMA_VERSION {
         return Err(StoreError::Format);
     }
     if version <= 7 {
-        super::binding::migrate(&tx)?;
+        super::binding::migrate(tx)?;
     }
     if version <= 8 {
-        super::archive::migrate(&tx)?;
+        super::archive::migrate(tx)?;
     }
     if version <= 9 {
-        super::archive::migrate_reviews(&tx)?;
+        super::archive::migrate_reviews(tx)?;
+    }
+    if version <= 10 {
+        super::continuity::migrate(tx)?;
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    tx.commit()?;
     Ok(())
 }
 
@@ -329,7 +337,8 @@ impl Ledger {
                                 .is_some_and(|f| f.event == e.id),
                             crate::EventKind::Message { .. } => !state.subject.withdrawn(id),
                             crate::EventKind::ResearchRevision { .. }
-                            | crate::EventKind::Inherited { .. } => true,
+                            | crate::EventKind::Inherited { .. }
+                            | crate::EventKind::Continued { .. } => true,
                             _ => false,
                         }
                 });

@@ -5,6 +5,7 @@ pub mod archive;
 pub mod attention;
 pub mod binding;
 pub mod chat;
+pub mod continuity;
 mod delivery;
 pub mod editor;
 pub mod governance;
@@ -29,7 +30,7 @@ pub use delivery::{DeliveryStatus, Lease, ReceiptLookup};
 
 const APPLICATION: i32 = 0x41494f4e;
 const FORMAT: u16 = 1;
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -49,6 +50,8 @@ pub enum StoreError {
     Wal,
     #[error("the life is inactive or the requested lifecycle transition is invalid")]
     Inactive,
+    #[error("continuity shadows allow only offline import and archive governance")]
+    Shadow,
     #[error("the current lease does not authorize this instance at the handoff time")]
     Lease,
     #[error("research access denied: {0}")]
@@ -80,6 +83,8 @@ pub struct Snapshot {
     revision: i64,
     committed_at: i64,
     lifecycle: Lifecycle,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    shadow: bool,
     subject: Subject,
     #[serde(default)]
     activity: activity::ActivityState,
@@ -88,6 +93,11 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A registered continuation awaits a separate live handover. This ledger cannot send.
+    pub fn is_shadow(&self) -> bool {
+        self.shadow
+    }
+
     pub fn revision(&self) -> i64 {
         self.revision
     }
@@ -133,6 +143,9 @@ impl Snapshot {
     }
 
     fn active(&self) -> Result<()> {
+        if self.shadow {
+            return Err(StoreError::Shadow);
+        }
         if self.lifecycle != Lifecycle::Active {
             return Err(StoreError::Inactive);
         }
@@ -172,6 +185,16 @@ impl Ledger {
         clock: &impl Clock,
         gate: Gate,
     ) -> Result<Self> {
+        Self::create_native(path.as_ref(), profile, clock, gate, None)
+    }
+
+    fn create_native(
+        path: &Path,
+        profile: BirthProfile,
+        clock: &impl Clock,
+        gate: Gate,
+        registration: Option<&continuity::Registration>,
+    ) -> Result<Self> {
         let subject = Subject::born(profile, clock, gate)?;
         let at = subject.birth().at;
         let mut connection = Connection::open(path)?;
@@ -181,6 +204,19 @@ impl Ledger {
         let application: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if objects != 0 || application != 0 || version != 0 {
+            if let Some(registration) =
+                registration.filter(|_| application == APPLICATION && version == SCHEMA_VERSION)
+            {
+                let state = Self::read(&tx)?;
+                if state.is_shadow()
+                    && state.birth().profile == subject.birth().profile
+                    && state.subject.gate == gate
+                    && continuity::registration(&tx)? == *registration
+                {
+                    tx.commit()?;
+                    return Self::configure(connection);
+                }
+            }
             return Err(StoreError::Occupied);
         }
         tx.execute_batch("
@@ -199,6 +235,7 @@ impl Ledger {
             revision: 1,
             committed_at: at,
             lifecycle: Lifecycle::Staged,
+            shadow: registration.is_some(),
             subject,
             activity: activity::ActivityState::default(),
             attention: None,
@@ -207,7 +244,17 @@ impl Ledger {
             "INSERT INTO life (singleton, snapshot, wall_floor) VALUES (1, ?1, ?2)",
             params![serde_json::to_string(&snapshot)?, at],
         )?;
-        tx.execute("INSERT INTO journal VALUES (1, ?1, 'birth')", [at])?;
+        study::migrate_tx(&tx)?;
+        let operation = if let Some(registration) = registration {
+            continuity::register(&tx, registration)?;
+            "register_continuation"
+        } else {
+            "birth"
+        };
+        tx.execute(
+            "INSERT INTO journal VALUES (1, ?1, ?2)",
+            params![at, operation],
+        )?;
         tx.commit()?;
         Self::configure(connection)
     }
@@ -354,6 +401,14 @@ impl Ledger {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut snapshot = Self::read(&tx)?;
+        if snapshot.is_shadow()
+            && !matches!(
+                operation,
+                "continue_archive" | "review_archive_entry" | "erase_evidence"
+            )
+        {
+            return Err(StoreError::Shadow);
+        }
         let floor: i64 = tx.query_row("SELECT wall_floor FROM life", [], |r| r.get(0))?;
         let at = if governance_clock {
             clock.now().max(floor).max(snapshot.committed_at)
@@ -364,7 +419,7 @@ impl Ledger {
         if at < floor {
             return Err(Error::Clock.into());
         }
-        if at > floor {
+        if at > floor && !snapshot.is_shadow() {
             tx.execute("UPDATE life SET wall_floor=?1", [at])?;
         }
 
@@ -381,6 +436,9 @@ impl Ledger {
         };
         tx.execute_batch("RELEASE state_change")?;
         if changed {
+            if snapshot.is_shadow() && at > floor {
+                tx.execute("UPDATE life SET wall_floor=?1", [at])?;
+            }
             snapshot.revision += 1;
             snapshot.committed_at = at;
             tx.execute(
