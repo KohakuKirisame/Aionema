@@ -243,11 +243,7 @@ impl Attention {
                 ..
             } => {
                 let control = e.text.trim_start().starts_with("/knowledge");
-                let found = self.policy == Policy::Relevant
-                    && (subject
-                        .library
-                        .invitation(&e.scope, &e.speaker, &e.text, &e.id)
-                        || subject.cross_invitation(&e, at));
+                let found = self.policy == Policy::Relevant && subject.chat_invitation(&e, at);
                 (*addressed || control, found, *deadline, None)
             }
             EventKind::Chat => (false, false, at.saturating_add(self.limits.window_ms), None),

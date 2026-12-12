@@ -114,3 +114,5 @@
 !/assets/screens/life-branches.png
 !/crates/aionema-gateway/tests/branches/
 !/crates/aionema-gateway/tests/branches/mod.rs
+!/crates/aionema-gateway/tests/speaker/
+!/crates/aionema-gateway/tests/speaker/mod.rs

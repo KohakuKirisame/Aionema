@@ -280,11 +280,7 @@ impl Subject {
                 ..
             } => {
                 let control = event.text.trim_start().starts_with("/knowledge");
-                let relevant = self.gate == Gate::Relevant
-                    && (self
-                        .library
-                        .invitation(&event.scope, &event.speaker, &event.text, &id)
-                        || self.cross_invitation(&event, at));
+                let relevant = self.gate == Gate::Relevant && self.chat_invitation(&event, at);
                 if !event.text.trim_start().starts_with("/knowledge") {
                     self.learn_observation(&event, display, media.as_ref(), at);
                 }
@@ -374,8 +370,14 @@ impl Subject {
         let dispositions = key
             .map(|key| self.character.about(&question.scope, key))
             .unwrap_or_default();
+        let personal = matches!(question.kind, EventKind::Message { .. })
+            .then(|| aionema_memory::learning::PersonalQuery::parse(&question.text))
+            .flatten();
         let chat = matches!(question.kind, EventKind::Message { .. }).then(|| {
             let mut history = self.dialogue_history(&question.scope, Some(id));
+            let recall_target = personal
+                .as_ref()
+                .map(|query| Self::resolve_person(query, question, &history));
             let referenced = match &question.kind {
                 EventKind::Message {
                     reply_to: Some(link),
@@ -395,18 +397,41 @@ impl Subject {
             if history.len() > 12 {
                 history.drain(..history.len() - 12);
             }
+            let learned = if !lookup {
+                Vec::new()
+            } else if let Some((query, target)) = personal.as_ref().zip(recall_target.as_ref()) {
+                target
+                    .speaker(&question.speaker)
+                    .map_or_else(Vec::new, |speaker| {
+                        self.library
+                            .personal_recall(&question.scope, speaker, query)
+                    })
+            } else {
+                self.library
+                    .recall(&question.scope, &question.speaker, &question.text)
+            };
             ChatView {
+                recall_target,
                 referenced,
                 history,
-                learned: if lookup {
-                    self.library
-                        .recall(&question.scope, &question.speaker, &question.text)
-                } else {
-                    Vec::new()
-                },
+                learned,
             }
         });
-        let (consolidated, knowledge) = if lookup {
+        let (consolidated, knowledge) = if !lookup {
+            (Vec::new(), Vec::new())
+        } else if let Some((query, target)) = personal
+            .as_ref()
+            .zip(chat.as_ref().and_then(|c| c.recall_target.as_ref()))
+        {
+            let extracts = target
+                .speaker(&question.speaker)
+                .map_or_else(Vec::new, |speaker| {
+                    self.matching_extracts(&question.scope, &question.text, |item| {
+                        query.matches(item, speaker)
+                    })
+                });
+            (extracts, Vec::new())
+        } else {
             (
                 self.recall_extracts(&question.scope, &question.text),
                 self.consider_knowledge(question, at)
@@ -415,8 +440,6 @@ impl Subject {
                     .take(3)
                     .collect(),
             )
-        } else {
-            (Vec::new(), Vec::new())
         };
         Context {
             persona: self
@@ -536,12 +559,16 @@ impl Subject {
             knowledge,
         } = decision;
         let media = self.chosen_media(&choice, &context);
-        if context.knowledge.is_empty() && self.control_feedback(id).is_none() {
+        let personal = context
+            .chat
+            .as_ref()
+            .is_some_and(|v| v.recall_target.is_some());
+        if !personal && context.knowledge.is_empty() && self.control_feedback(id).is_none() {
             self.apply_hints(&context.question, &learning, at);
             self.save_candidate(&context.question, knowledge);
         }
         let mut allowed = 0;
-        let considered = if self.retrieve_for(&context.question) {
+        let considered = if !personal && self.retrieve_for(&context.question) {
             self.consider_knowledge(&context.question, at)
         } else {
             Vec::new()

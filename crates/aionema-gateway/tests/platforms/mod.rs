@@ -496,3 +496,95 @@ fn reconnect_direct_messages_forum_topics_and_suspension_stay_isolated() {
     );
     assert!(h.catalog(private).is_empty());
 }
+
+#[test]
+fn same_name_recall_uses_authenticated_accounts_and_visible_platform_quotes() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = PlatformServer::start(&dir.path().join("unused"));
+    let h = Host::with_env(
+        dir.path(),
+        &[
+            ("AIONEMA_TELEGRAM_BOT_TOKEN", BOT_TOKEN.into()),
+            ("AIONEMA_TELEGRAM_WEBHOOK_SECRET", TG_SECRET.into()),
+            ("AIONEMA_TELEGRAM_USERNAME", "asterbot".into()),
+            ("AIONEMA_TELEGRAM_API_BASE", server.url.clone()),
+            ("AIONEMA_ONEBOT_API_BASE", server.url.clone()),
+            ("AIONEMA_ONEBOT_SELF_ID", "42".into()),
+            ("AIONEMA_ONEBOT_SECRET", QQ_SECRET.into()),
+            (
+                "AIONEMA_ONEBOT_ACCESS_TOKEN",
+                "synthetic-onebot-api-key".into(),
+            ),
+        ],
+    );
+    for (platform, account, room) in [("telegram", "123456", "-77"), ("onebot", "42", "77")] {
+        h.post(
+            "/api/rooms",
+            json!({"platform":platform,"account":account,"conversation":room}),
+        )
+        .error_for_status()
+        .unwrap();
+        let send = |id: i64, speaker: i64, text: &str, quote: Option<i64>| {
+            if platform == "telegram" {
+                let mut m = telegram_message(id);
+                m["from"]["id"] = json!(speaker);
+                m["text"] = json!(text);
+                if text.starts_with("@asterbot ") {
+                    m["entities"] = json!([{"type":"mention","offset":0,"length":9}]);
+                }
+                if let Some(ref_id) = quote {
+                    m["reply_to_message"] = json!({"message_id":ref_id,"from":{"id":9}});
+                }
+                tg(&h, m)
+            } else {
+                let quote = quote
+                    .map(|n| format!("[CQ:reply,id={n}]"))
+                    .unwrap_or_default();
+                let mut m = qq(
+                    id,
+                    json!(format!(
+                        "{quote}{}",
+                        text.replace("@asterbot ", "[CQ:at,qq=42]")
+                    )),
+                );
+                m["user_id"] = json!(speaker);
+                signed_qq(&h, m)
+                    .error_for_status()
+                    .unwrap()
+                    .json::<Value>()
+                    .unwrap()
+            }
+        };
+        let latest = || {
+            let sent = server.api.requests.lock().unwrap();
+            let last = &sent.last().unwrap().1;
+            if platform == "telegram" {
+                last["text"].as_str().unwrap().to_string()
+            } else {
+                last["message"].to_string()
+            }
+        };
+        assert_eq!(
+            send(61, 9, "I promised to bring the blue chart", None)["accepted"],
+            true
+        );
+        assert_eq!(
+            send(62, 10, "I promised to bring the red chart", None)["accepted"],
+            true
+        );
+        assert!(
+            send(63, 9, "@asterbot What did I promise?", None)["status"]["delivered"].is_string()
+        );
+        assert!(latest().contains("blue chart") && !latest().contains("red chart"));
+        assert!(
+            send(64, 11, "@asterbot What did Mira promise?", None)["status"]["delivered"]
+                .is_string()
+        );
+        assert!(latest().contains("share that name") && !latest().contains("chart"));
+        assert!(
+            send(65, 11, "@asterbot What did Mira promise?", Some(61))["status"]["delivered"]
+                .is_string()
+        );
+        assert!(latest().contains("blue chart") && !latest().contains("red chart"));
+    }
+}

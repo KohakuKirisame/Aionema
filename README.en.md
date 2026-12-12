@@ -20,6 +20,8 @@ Teach Aster a group expression or share a sticker, then ask about it later. The 
 
 **QQ and Telegram.** Native OneBot v11 and Telegram Bot API adapters carry mentions, replies, pictures and delivery receipts into the same scoped conversation. Both contracts have been exercised on loopback. [Connect a platform](docs/guides/platforms.en.md)
 
+**Two people, one name.** When two members share a display name, Aster can recall each person’s own promise. Ask about the shared name and it can ask which person you mean. [Group chat example](docs/guides/chat.en.md#speaker-recall)
+
 ## One promise, two histories
 
 Aster and Crescent both remember your promise to bring a star chart on Saturday. Only Aster knows where to watch the sky tonight. Only Crescent knows where to meet in the morning. Open their catalogs side by side to see where their histories diverged. [Create a life branch](docs/guides/chat.en.md#life-branches)

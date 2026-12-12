@@ -2,6 +2,8 @@
 
 use crate::Scope;
 use serde::{Deserialize, Serialize};
+mod personal;
+pub use personal::{PersonalQuery, RecallTarget};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -328,7 +330,7 @@ impl Library {
             };
             self.keep(obs, Kind::Sticker, &name, &name, Some(media));
         }
-        if text.ends_with(['?', '？']) {
+        if text.ends_with(['?', '？']) || PersonalQuery::parse(text).is_some() {
             return;
         }
         let clean = |s: &str| {
@@ -421,7 +423,30 @@ impl Library {
                 .any(|v| v.kind != Kind::Person && v.evidence.iter().any(|id| id != trigger))
     }
 
+    /// Constrain by identity and category before applying the ordinary six-entry budget.
+    pub fn personal_recall(
+        &self,
+        scope: &Scope,
+        speaker: &str,
+        query: &PersonalQuery,
+    ) -> Vec<Learned> {
+        if !self.settings(scope).category(query.kind).use_catalog {
+            return vec![];
+        }
+        let mut rows = self.all(scope);
+        rows.retain(|v| query.matches(v, speaker));
+        rows.sort_by_key(|v| (std::cmp::Reverse(v.at), &v.id));
+        rows.into_iter().take(6).cloned().collect()
+    }
+
     pub fn recall(&self, scope: &Scope, speaker: &str, text: &str) -> Vec<Learned> {
+        if let Some(personal) = PersonalQuery::parse(text) {
+            // A standalone catalog has no authenticated display-name history.
+            return personal
+                .resolve([])
+                .speaker(speaker)
+                .map_or_else(Vec::new, |id| self.personal_recall(scope, id, &personal));
+        }
         let query = text.to_lowercase();
         let matches = |v: &Learned| {
             let label = v.label.to_lowercase();

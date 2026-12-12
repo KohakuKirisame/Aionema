@@ -186,6 +186,135 @@ pub(super) fn activate_initial(h: &Host, r: &str, name: &str) {
 }
 
 #[test]
+fn bridge_chat_keeps_the_transcript_but_sends_only_the_requested_persons_evidence() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = Host::start(dir.path());
+    let created: Value = host
+        .post(
+            "/api/rooms",
+            json!({"platform":"bridge","account":"north","conversation":"chart-club"}),
+        )
+        .error_for_status()
+        .unwrap()
+        .json()
+        .unwrap();
+    let room = created["id"].as_str().unwrap();
+    // Even an exact quote of a question must not turn it into a new promise.
+    let endpoint = Endpoint::with_learning(
+        "chart-fixture",
+        vec![
+            json!({"kind":"memory","label":"答应过什么","detail":"spurious","quote":"我答应过什么"}),
+        ],
+    );
+    endpoint.install(&host, "chart-fixture");
+    activate_initial(&host, room, "chart-fixture");
+
+    // The local endpoint returns a fixed reply. Check what actually reached the provider.
+    let send = |id: &str, speaker: &str, display: &str, text: &str| {
+        let before = endpoint.count();
+        let response = host.bridge(
+            "/gateway/messages",
+            json!({"room":room,"id":id,"speaker":speaker,"display":display,"text":text,"addressed":true}),
+        );
+        assert_eq!(response["action"]["text"], "chart-fixture live");
+        assert_eq!(endpoint.count(), before + 1);
+        let input = endpoint.last_chat_context();
+        assert_eq!(input["question"]["speaker"], speaker);
+        assert_eq!(input["question"]["text"], text);
+        input
+    };
+    let blue = "我答应周末带蓝色星图";
+    let red = "我答应周末带红色星图";
+    let green = "我答应周末带绿色星图";
+    send("profile", "001", "同名", "我喜欢拍月亮");
+    send("blue", "001", "同名", blue);
+    send("red", "002", "同名", red);
+
+    let check = |input: &Value, target: Value, expected: Option<(&str, &str)>| {
+        let chat = &input["chat"];
+        assert_eq!(chat["recall_target"], target);
+        assert!(input.get("knowledge").is_none());
+        let history = chat["history"].as_array().unwrap();
+        for (speaker, text) in [("001", blue), ("002", red)] {
+            assert!(history.iter().any(|line| {
+                line["speaker"] == speaker && line["display"] == "同名" && line["text"] == text
+            }));
+        }
+        let entries: Vec<_> = chat["learned"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(input["consolidated"].as_array().into_iter().flatten())
+            .collect();
+        if let Some((speaker, text)) = expected {
+            assert!(!entries.is_empty());
+            for entry in entries {
+                assert_eq!(entry["speaker"], speaker);
+                assert_eq!(entry["kind"], "memory");
+                assert_eq!(entry["detail"], text);
+                assert!(history.iter().any(|line| {
+                    line["speaker"] == speaker
+                        && line["text"] == text
+                        && entry["evidence"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&line["event"])
+                }));
+            }
+        } else {
+            assert!(
+                entries.is_empty(),
+                "unexpected personal evidence: {entries:?}"
+            );
+        }
+    };
+    let own = "你记得我答应过什么？";
+    for (id, speaker, display, expected) in [
+        ("self-blue", "001", "同名", Some(("001", blue))),
+        ("self-red", "002", "同名", Some(("002", red))),
+        ("no-promise", "003", "小岚", None),
+    ] {
+        check(
+            &send(id, speaker, display, own),
+            json!({"kind":"self_speaker"}),
+            expected,
+        );
+    }
+    send("green", "003", "小岚", green);
+    check(
+        &send("named", "001", "同名", "小岚答应过什么？"),
+        json!({"kind":"named","speaker":"003","display":"小岚"}),
+        Some(("003", green)),
+    );
+    check(
+        &send("ambiguous", "003", "小岚", "同名答应过什么？"),
+        json!({"kind":"ambiguous"}),
+        None,
+    );
+    check(
+        &send("unknown", "001", "同名", "小雨答应过什么？"),
+        json!({"kind":"unknown"}),
+        None,
+    );
+    let ordinary = send("ordinary", "001", "同名", "今晚天气真好。");
+    assert!(ordinary["chat"].get("recall_target").is_none());
+    assert!(
+        !host
+            .catalog(room)
+            .iter()
+            .any(|e| e["label"] == "答应过什么")
+    );
+    for request in endpoint.calls.lock().unwrap().iter() {
+        let system = request["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("chat.recall_target.speaker"));
+        assert!(system.contains("chat.learned or consolidated"));
+        assert!(system.contains("For ambiguous, briefly ask which person"));
+        assert!(system.contains("no matching evidence, say you don't know"));
+        assert!(system.contains("Keep internal IDs out of replies"));
+    }
+}
+
+#[test]
 fn operator_previews_runs_switches_and_restores_the_model_without_rewinding_chat() {
     let dir = tempfile::tempdir().unwrap();
     let h = Host::start(dir.path());

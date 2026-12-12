@@ -44,6 +44,10 @@ Aster and Crescent both remember your promise to bring a star chart on Saturday.
 
 **A separate identity.** Each new life has a LifeId, a parent and a recorded fork point. Local simulation keeps new conversations on that branch. For controlled edits to a memory, use a time-limited research session and inspect the resulting model input. [Life branches](docs/guides/chat.en.md#life-branches) · [Research mode](docs/guides/research.en.md)
 
+**同名也能分清。** 两位群友都叫小星。问「我答应过什么」，Aster 按发言账号找回各自的承诺。只问「小星」时，它可以先问你指的是哪一位。[多人对话示例](docs/guides/chat.zh-CN.md#speaker-recall)
+
+**Two people, one name.** When two members share a display name, Aster can recall each person’s own promise. Ask about the shared name and it can ask which person you mean. [Group chat example](docs/guides/chat.en.md#speaker-recall)
+
 ## 让人格状态可以复验 · Inspect persistent personality
 
 可选的 **Ethos5M** 用个体状态为行动候选打分。首份训练权重已通过五组参考向量的逐值核验。研究者可在本机比较评分、恢复神经状态检查点，并用模型实际导出的配置复验结果。[中文接入指南](docs/guides/ethos.zh-CN.md)

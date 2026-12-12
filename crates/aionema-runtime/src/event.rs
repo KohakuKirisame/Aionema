@@ -2,6 +2,7 @@
 
 use aionema_life::character::TraitView;
 use aionema_life::{LifeId, Scope};
+pub use aionema_memory::learning::RecallTarget;
 use aionema_memory::learning::{Hint, Learned, MediaRef};
 use aionema_memory::{Fact, SourceKind};
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,9 @@ pub struct DialogueLine {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatView {
+    /// Personal recall is resolved against speakers observed in this room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recall_target: Option<RecallTarget>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referenced: Option<DialogueLine>,
     pub history: Vec<DialogueLine>,

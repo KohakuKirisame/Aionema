@@ -25,6 +25,21 @@ The first command prints a new administrator token. Revocation also invalidates 
 
 Administrators can open an isolated editing branch from the catalog. [Research editing and mainline repairs](research.en.md)
 
+<a id="speaker-recall"></a>
+
+## Two members with the same name
+
+Two members called Sam say “I promised to bring the blue chart” and “I promised to bring the red chart.” Address Aster in their room and try these questions.
+
+| Question | Local rule behavior |
+| --- | --- |
+| “What did I promise?” | The first Sam gets the blue chart and the second gets the red chart. Aster looks up the account that asked. |
+| “What did Sam promise?” | Aster asks which Sam you mean. On QQ or Telegram, quote that participant’s original message and ask again. |
+| “What is my catchphrase?” or “What do I like?” | Aster checks your expressions or profile and reports a missing record when appropriate. |
+| “Who promised to bring the map?” | Aster can quote another member’s statement. It uses a generic attribution when it cannot identify the speaker by name. |
+
+Local rules recognize common English and Chinese questions. Aionema filters personal entries by room, speaker and category before selecting suggestions. Authorized recent conversation remains available for context. External models receive identity guidance and the matching evidence. Their wording and judgment can vary.
+
 ## Replay the synthetic conversation
 
 You need Git, Rust 1.85 or newer with Cargo, and a C compiler to build the bundled SQLite library. The first build downloads the locked dependencies.

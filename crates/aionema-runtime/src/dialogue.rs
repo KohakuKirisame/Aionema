@@ -1,7 +1,63 @@
 use super::*;
-use aionema_memory::learning::{Basis, Observation};
+use aionema_memory::learning::{Basis, Observation, PersonalQuery};
 
 impl Subject {
+    /// Resolve mentions using the full visible conversation before applying
+    /// the short context window. A name is never an account identifier.
+    pub(super) fn resolve_person(
+        query: &PersonalQuery,
+        e: &Event,
+        history: &[DialogueLine],
+    ) -> RecallTarget {
+        let EventKind::Message {
+            display, reply_to, ..
+        } = &e.kind
+        else {
+            return RecallTarget::Unknown;
+        };
+        // A quote can disambiguate a matching name, never override "I" or
+        // identify someone using another room, a hidden event or a bot reply.
+        if let Some(id) = reply_to
+            .as_ref()
+            .filter(|r| !r.to_subject)
+            .and_then(|r| r.event.as_ref())
+        {
+            if let Some(line) = history
+                .iter()
+                .find(|line| !line.from_subject && line.scope == e.scope && line.event == *id)
+            {
+                if let named @ RecallTarget::Named { .. } =
+                    query.resolve([(line.speaker.as_str(), line.display.as_str())])
+                {
+                    return named;
+                }
+            }
+        }
+        query.resolve(
+            history
+                .iter()
+                .filter(|line| !line.from_subject && line.scope == e.scope)
+                .map(|line| (line.speaker.as_str(), line.display.as_str()))
+                .chain(std::iter::once((e.speaker.as_str(), display.as_str()))),
+        )
+    }
+
+    pub(super) fn chat_invitation(&self, e: &Event, at: i64) -> bool {
+        if let Some(query) = PersonalQuery::parse(&e.text) {
+            let history = self.dialogue_history(&e.scope, Some(&e.id));
+            let target = Self::resolve_person(&query, e, &history);
+            return target.speaker(&e.speaker).is_some_and(|speaker| {
+                !self
+                    .library
+                    .personal_recall(&e.scope, speaker, &query)
+                    .is_empty()
+            });
+        }
+        self.library
+            .invitation(&e.scope, &e.speaker, &e.text, &e.id)
+            || self.cross_invitation(e, at)
+    }
+
     pub(super) fn withdrawn(&self, id: &str) -> bool {
         self.events
             .values()
@@ -19,6 +75,15 @@ impl Subject {
     }
 
     pub fn recall_extracts(&self, scope: &Scope, query: &str) -> Vec<Learned> {
+        self.matching_extracts(scope, query, |_| true)
+    }
+
+    pub(super) fn matching_extracts(
+        &self,
+        scope: &Scope,
+        query: &str,
+        allowed: impl Fn(&Learned) -> bool,
+    ) -> Vec<Learned> {
         let query = query.to_lowercase();
         let settings = self.library.settings(scope);
         let mut out = Vec::new();
@@ -34,7 +99,8 @@ impl Subject {
                 .iter()
                 .filter_map(|id| self.reflection_source(scope, id))
             {
-                if settings.category(item.kind).use_catalog
+                if allowed(&item)
+                    && settings.category(item.kind).use_catalog
                     && query.contains(&item.label.to_lowercase())
                 {
                     out.push(item);
@@ -214,3 +280,6 @@ impl Subject {
         lines
     }
 }
+
+#[cfg(test)]
+mod tests;
