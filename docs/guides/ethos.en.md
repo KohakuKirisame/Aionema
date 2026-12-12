@@ -15,6 +15,20 @@ From an extracted release, use `aionema-ethos.exe` on Windows. To build the exec
 
 `describe` reports the layout without weights. `inspect` checks the local `manifest.json`, architecture, state shapes, three schema IDs and artifact SHA-256 digests, then loads 46 named FP32 tensors from `model.safetensors`. Use the actual digests from the model publisher. An incompatible, damaged or non-finite bundle produces a load error. Release archives ship the executable. Install your chosen weights separately.
 
+## Use an exported model
+
+Extract the publisher’s archive to a separate directory containing `manifest.json` and `model.safetensors`. Keep the exported `model_config.json`, projection and numerical reference vectors together. The manifest pins the actual inference parameters, including decay half-lives, update limits, plastic learning rate, norm bound, normalization constants and ranking scale. Legacy tensor-only bundles use the original reference defaults. Resume a checkpoint with the same model and operator binding.
+
+```sh
+./aionema-ethos inspect ./ethos-5m-open-v0.1.0
+./aionema-ethos verify-vectors ./ethos-5m-open-v0.1.0
+AIONEMA_ETHOS_BUNDLE=./ethos-5m-open-v0.1.0 ./aionema serve
+```
+
+`verify-vectors` runs the manifest-pinned `examples/synthetic_golden_vectors.safetensors`. It compares the five state tensors, the readout and all six heads at `1e-5 + 1e-4 × |reference|` per element. These numerical fixtures exercise raw operators. Ordinary research replay validates event features, candidate masks and evidence for identity updates separately.
+
+When an export defers encoder pinning with `pinned-on-download`, the preencoded core and projection are usable independently. Raw-text integration also needs a pinned encoder revision, encoder weights, tokenizer and matching retrieval configuration.
+
 ## Replay and resume
 
 The example represents a synthetic observation and two candidates. Each event supplies 512 features comprising 384 semantic values, 32 metadata values, their 32 availability masks and a 64-dimensional authorized memory readout. A candidate has 416 features, combining its semantic vector with action metadata. A step supports up to 32 candidates. The caller sets each candidate's validity. Scores and auxiliary predictions remain local research outputs.
@@ -59,4 +73,4 @@ services:
 
 ## Evidence
 
-Deterministic synthetic weights have been compared with a CPU PyTorch reference for single steps, 1,000-frame sequences, idle, padding, the plastic-state norm bound, candidate masking, checkpoint restoration and memory projection. Evaluation of the externally trained weights, full text pipeline and behavioral effects uses the actual released artifacts.
+Deterministic synthetic weights have been compared with a CPU PyTorch reference for single steps, 1,000-frame sequences, idle, padding, the plastic-state norm bound, candidate masking, checkpoint restoration and memory projection. The first trained export passed all five supplied reference cases. Text pipelines and behavioral effects require their corresponding encoding and retrieval environment.

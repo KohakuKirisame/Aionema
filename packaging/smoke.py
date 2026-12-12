@@ -320,6 +320,34 @@ def check_continuity(host, importer, root):
             stop(process)
 
 
+def reference_case(model):
+    """A raw operator check for the release fixture with one nonzero action bias."""
+    shapes = {
+        "in_dt":[1], "in_active":[1], "in_caps":[1,3], "in_x":[1,512],
+        "in_candidates":[1,32,416], "in_type_ids":[1,32], "in_valid":[1,32],
+        "out_z":[1,384], "out_scores":[1,32], "out_types":[1,16],
+        "out_next_event":[1,384], "out_outcome":[1,32,8], "out_affect":[1,8], "out_attention":[1,1],
+    }
+    for key, shape in {"f":[384], "a":[128], "p":[320], "i":[192], "P":[128,128]}.items():
+        shapes["in_"+key] = shapes["out_"+key+"1"] = [1]+shape
+    header, data = {}, bytearray()
+    for name, shape in shapes.items():
+        dtype = {"in_type_ids":"I64", "in_active":"U8", "in_valid":"U8"}.get(name,"F32")
+        size = math.prod(shape)*{"I64":8,"U8":1,"F32":4}[dtype]
+        offset = len(data)
+        data.extend(bytes([1 if dtype == "U8" else 0])*size)
+        if name == "out_types":
+            struct.pack_into("<f",data,offset+4,0.25)
+        header["zero__"+name] = {"shape":shape, "dtype":dtype, "data_offsets":[offset,len(data)]}
+    encoded = json.dumps(header,separators=(",",":")).encode()
+    encoded += b" " * (-len(encoded) % 8)
+    payload = struct.pack("<Q",len(encoded))+encoded+data
+    path = model/"examples"/"synthetic_golden_vectors.safetensors"
+    path.parent.mkdir()
+    path.write_bytes(payload)
+    return path
+
+
 def check_ethos(binary, root):
     """Exercise the shipped FP32 executable with temporary synthetic tensors."""
     def call(*args, ok=True):
@@ -360,6 +388,47 @@ def check_ethos(binary, root):
         "artifacts":{"model.safetensors":weights,"memory_projection.safetensors":projection}}
     (model/"manifest.json").write_text(json.dumps(manifest))
     assert call("inspect",model)["model"]["model_sha256"] == weights
+    # Exporters can defer pinning an external text encoder while providing a complete FP32 core.
+    manifest["encoder"] = {"id":"intfloat/multilingual-e5-small","revision":"pinned-on-download"}
+    config = {
+        "schema_version":"ethos-model-v1", "state_schema":"ethos-state-v1",
+        "architecture":abi["architecture"], "parameter_count":abi["parameter_count"],
+        "dims":{"event_input":512, "semantic":384, "metadata_values":32, "metadata_mask":32,
+            "memory_readout":64, "enc_hidden":384, "fast":384, "affect":128, "slow":320,
+            "identity":192, "readout_in":1024, "readout_out":384, "key":128, "value":128,
+            "plastic_matrix":[128,128], "action_types":16, "candidate_input":416, "candidate_proj":128,
+            "outcome_hidden":128, "outcome_dim":8, "affect_dim":8, "attention_dim":1, "max_candidates":32},
+        "dtype":manifest["dtype"], "memory_projection":{"shape":[384,64]},
+        "half_life_seconds":{"fast":60, "affect":7200, "plastic":86400},
+        "plasticity":{"eta":0.15, "frobenius_bound":8, "normalize_eps":1e-6},
+        "caps_max":{"identity":0.005,"slow":0.03,"plastic":1},
+        "layernorm_eps":1e-5, "gru_gate_order":"pytorch_r_z_n",
+        "score_temperature_scale":8, "invalid_candidate_fill":-1e9,
+    }
+    case = reference_case(model)
+    key = case.relative_to(model).as_posix()
+    manifest["artifacts"][key] = hashlib.sha256(case.read_bytes()).hexdigest()
+    config_bytes = json.dumps(config).encode()
+    (model/"model_config.json").write_bytes(config_bytes)
+    call("inspect",model,ok=False)
+    manifest["artifacts"]["model_config.json"] = hashlib.sha256(config_bytes).hexdigest()
+    (model/"manifest.json").write_text(json.dumps(manifest))
+    inspected = call("inspect",model)
+    assert abs(inspected["operators"]["plasticity"]["eta"]-0.15) < 1e-6
+    reference = call("verify-vectors",model)
+    assert reference["compared"] == 18489 and reference["max_abs_error"] == 0
+    original = case.read_bytes()
+    case.write_bytes(original[:-4]+struct.pack("<f",0.5))
+    manifest["artifacts"][key] = hashlib.sha256(case.read_bytes()).hexdigest()
+    (model/"manifest.json").write_text(json.dumps(manifest))
+    call("verify-vectors",model,ok=False)
+    case.write_bytes(original)
+    manifest["artifacts"][key] = hashlib.sha256(original).hexdigest()
+    (model/"manifest.json").write_text(json.dumps(manifest))
+    call("verify-text-assets",model,ok=False)
+    (model/"model_config.json").write_bytes(config_bytes+b" ")
+    call("inspect",model,ok=False)
+    (model/"model_config.json").write_bytes(config_bytes)
     selection = root / "memories.json"
     selection.write_text(json.dumps({"vectors":[[1]+[0]*383]}))
     projected = call("project",model,selection)

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const CHECKPOINT_LIMIT: u64 = 128 * 1024 * 1024;
-const HELP: &str = "aionema-ethos describe\naionema-ethos example\naionema-ethos inspect BUNDLE\naionema-ethos verify-text-assets BUNDLE\naionema-ethos project BUNDLE INPUT.json\naionema-ethos replay BUNDLE REQUEST.json [--resume CHECKPOINT.json] [--save NEW_CHECKPOINT.json]";
+const HELP: &str = "aionema-ethos describe\naionema-ethos example\naionema-ethos inspect BUNDLE\naionema-ethos verify-vectors BUNDLE\naionema-ethos verify-text-assets BUNDLE\naionema-ethos project BUNDLE INPUT.json\naionema-ethos replay BUNDLE REQUEST.json [--resume CHECKPOINT.json] [--save NEW_CHECKPOINT.json]";
 
 fn read<T: DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
     let file = File::open(path)?;
@@ -81,8 +81,13 @@ fn run(args: &[OsString]) -> Result<Value> {
             "state_shapes":{"f":[384],"a":[128],"p":[320],"i":[192],"P":[128,128]},"state_bytes_fp32":69632})),
         (Some("inspect"), [bundle]) => {
             let core = assets::load_preencoded(Path::new(bundle))?;
-            Ok(json!({"backend":"rust-fp32","input":"preencoded","model":core.descriptor()}))
+            Ok(
+                json!({"backend":"rust-fp32","input":"preencoded","model":core.descriptor(),"operators":core.model().config()}),
+            )
         }
+        (Some("verify-vectors"), [bundle]) => Ok(serde_json::to_value(assets::verify_vectors(
+            Path::new(bundle),
+        )?)?),
         (Some("verify-text-assets"), [bundle]) => {
             let data = assets::verify_text_assets(Path::new(bundle))?;
             Ok(

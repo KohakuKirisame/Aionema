@@ -35,8 +35,8 @@ pub(super) fn norm(x: &[f32]) -> Result<f32> {
     }
 }
 
-pub(super) fn normalize(mut x: Vec<f32>) -> Result<Vec<f32>> {
-    let n = norm(&x)?.max(1e-6);
+pub(super) fn normalize(mut x: Vec<f32>, eps: f32) -> Result<Vec<f32>> {
+    let n = norm(&x)?.max(eps);
     for v in &mut x {
         *v /= n;
     }
@@ -105,7 +105,7 @@ impl Block {
         }
     }
 
-    pub(super) fn forward(&self, x: &[f32]) -> Result<Vec<f32>> {
+    pub(super) fn forward(&self, x: &[f32], eps: f32) -> Result<Vec<f32>> {
         let mut y = self.linear.forward(x)?;
         // Population variance, as in PyTorch LayerNorm. Centered accumulation also
         // keeps a constant large affine output exactly centered.
@@ -120,7 +120,7 @@ impl Block {
         if !variance.is_finite() {
             return Err(Error::new("non-finite layer variance"));
         }
-        let inv = (variance + 1e-5).sqrt().recip();
+        let inv = (variance + eps).sqrt().recip();
         for ((v, scale), offset) in y.iter_mut().zip(&self.scale).zip(&self.offset) {
             *v = ((*v - mean) * inv) * scale + offset;
         }

@@ -125,13 +125,14 @@ fn require(check: bool, error: &'static str) -> Result<()> {
 
 impl Checkpoint {
     fn new(
-        model: &Descriptor,
+        core: &LoadedCore,
         life: LifeId,
         scope: Scope,
         branch: String,
         state: State,
     ) -> Result<Self> {
-        state.validate()?;
+        core.model().validate_state(&state)?;
+        let model = core.descriptor();
         let chain = digest(&(
             "ethos-offline-genesis-v1",
             model,
@@ -181,6 +182,10 @@ impl Checkpoint {
 
     fn verify(&self, core: &LoadedCore, req: &Request) -> Result<()> {
         require(
+            self.model.operators_sha256 == core.descriptor().operators_sha256,
+            "checkpoint inference operators differ from this model",
+        )?;
+        require(
             self.version == 1
                 && &self.model == core.descriptor()
                 && self.life == req.life
@@ -188,7 +193,7 @@ impl Checkpoint {
                 && self.branch == req.branch,
             "checkpoint model, life, scope or branch differs",
         )?;
-        self.state.validate()?;
+        core.model().validate_state(&self.state)?;
         require(
             self.logical_seconds.is_finite()
                 && self.logical_seconds >= 0.0
@@ -273,6 +278,14 @@ fn frame_features<'a>(input: &'a EventInput, scope: &Scope) -> Result<Step<'a>> 
     let values = &x[384..416];
     let masks = &x[416..448];
     metadata(values, masks)?;
+    // Phase, reliability and signed deltas may be negative. Other v1 event slots are nonnegative.
+    require(
+        values
+            .iter()
+            .enumerate()
+            .all(|(index, value)| matches!(index, 9 | 10 | 18 | 20..=22) || *value >= 0.),
+        "negative value in an unsigned event feature",
+    )?;
     require(
         values[11..16].iter().all(|&v| binary(v))
             && binary(values[23])
@@ -387,7 +400,7 @@ pub fn replay(core: &LoadedCore, req: Request, resume: Option<Checkpoint>) -> Re
         cp
     } else {
         Checkpoint::new(
-            core.descriptor(),
+            core,
             req.life,
             req.scope,
             req.branch,

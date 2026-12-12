@@ -19,13 +19,15 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.10 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.11 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.10) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.11) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 **Ethos5M · 可选的持续人格核心。** 恒宇可以在本机载入冻结权重，让同一组候选面对不同的个体状态，再比较下一步行动的评分。预览版提供 FP32 推理、研究分支探针与可恢复的影子回放。
 
 **Optional persistent personality.** Ethos5M scores candidate actions against a scoped individual state using frozen local weights. Compare choices in a research branch or resume a CPU replay from its checkpoint. [中文接入指南](docs/guides/ethos.zh-CN.md) · [Inference guide](docs/guides/ethos.en.md)
+
+**训练权重验证 · Trained weights.** 首份训练导出包已通过五组数值对照。恒宇按包内配置读取优化后的推理参数。The local verifier checks every state tensor and prediction head against the model’s reference vectors.
 
 ## 会话与学习目录 · Chat and learning
 

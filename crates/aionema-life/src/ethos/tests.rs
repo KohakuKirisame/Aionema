@@ -212,3 +212,46 @@ fn architecture_and_external_inputs_are_checked_before_state_can_change() {
             .is_err()
     );
 }
+
+#[test]
+fn configured_inference_changes_state_and_ranking_without_replacing_permissions() {
+    let mut weights = zero_weights();
+    for key in ["key.bias", "value.bias", "query.bias", "candidate.bias"] {
+        weights.get_mut(key).unwrap().values[0] = 1.;
+    }
+    let mut net = Ethos5M::from_tensors(weights).unwrap();
+    net.config.plasticity.eta = 0.15;
+    net.config.half_life_seconds.fast = 90.;
+    net.config.score_temperature_scale = 2.5;
+    net.config.invalid_candidate_fill = -12345.;
+    net.config.caps_max.slow = 0.02;
+    let x = vec![0.; 512];
+    let mut s = State::initial();
+    s.f[0] = 0.5;
+    let idle = net.transition(&s, &x, 90., Step::Idle, [0.; 3]).unwrap();
+    near(idle.state.f[0], 0.25);
+    let transition = net
+        .transition(&s, &x, 0., Step::Active, [0.02, 0., 1.])
+        .unwrap();
+    near(transition.state.plastic[0], 0.075);
+    assert!(
+        net.transition(&s, &x, 0., Step::Active, [0.03, 0., 0.])
+            .is_err()
+    );
+    assert!(
+        net.transition(&s, &x, 0., Step::Active, [0.01, 0.001, 0.])
+            .is_err()
+    );
+    let candidates = [true, false].map(|valid| Candidate {
+        features: vec![0.; 416],
+        type_id: 0,
+        valid,
+    });
+    let heads = net.rank(&transition.z, &candidates).unwrap();
+    assert_eq!(heads.scores, [2.5, -12345.]);
+    net.config.plasticity.eta = f32::NAN;
+    assert!(net.config.validate().is_err());
+    net.config.plasticity.eta = 0.15;
+    net.config.half_life_seconds.affect = 0.;
+    assert!(net.config.validate().is_err());
+}

@@ -1,5 +1,7 @@
 //! Frozen Ethos-5M inference for one life. The caller owns evidence, elapsed time and permissions.
 pub mod assets;
+mod config;
+pub use config::InferenceConfig;
 mod math;
 
 use math::{Block, Gru, Linear, dot, join, norm, normalize, sigmoid, silu};
@@ -109,13 +111,17 @@ impl State {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.validate_with_bound(InferenceConfig::default().plasticity.frobenius_bound)
+    }
+
+    fn validate_with_bound(&self, bound: f32) -> Result<()> {
         vector(&self.f, 384, "fast state")?;
         vector(&self.a, 128, "affective state")?;
         vector(&self.p, 320, "slow state")?;
         vector(&self.i, 192, "identity state")?;
         vector(&self.plastic, 128 * 128, "plastic state")?;
         // Margin covers FP32 rounding when a previous projection landed on the boundary.
-        if norm(&self.plastic)? > 8.00001 {
+        if norm(&self.plastic)? > bound * (1.0 + 1.25e-6) {
             return Err(Error::new("plastic state exceeds its Frobenius norm bound"));
         }
         Ok(())
@@ -157,6 +163,7 @@ pub struct Heads {
 
 /// Shared frozen parameters. Individual state never resides in the model.
 pub struct Ethos5M {
+    config: InferenceConfig,
     encoder: Block,
     fast: Gru,
     affect: Gru,
@@ -177,6 +184,14 @@ pub struct Ethos5M {
 }
 
 impl Ethos5M {
+    pub fn config(&self) -> &InferenceConfig {
+        &self.config
+    }
+
+    pub fn validate_state(&self, state: &State) -> Result<()> {
+        state.validate_with_bound(self.config.plasticity.frobenius_bound)
+    }
+
     /// Consume the exact named parameter set, checking every shape, element count and value.
     pub fn from_tensors(mut weights: BTreeMap<String, Tensor>) -> Result<Self> {
         if weights.len() != PARAMETERS.len() {
@@ -192,6 +207,7 @@ impl Ethos5M {
             vector(&tensor.values, spec.shape.iter().product(), spec.name)?;
         }
         Ok(Self {
+            config: InferenceConfig::default(),
             encoder: Block::load(&mut weights, "enc"),
             fast: Gru::load(&mut weights, "fast"),
             affect: Gru::load(&mut weights, "affect"),
@@ -222,14 +238,15 @@ impl Ethos5M {
         step: Step<'_>,
         caps: [f32; 3],
     ) -> Result<Transition> {
-        state.validate()?;
+        self.validate_state(state)?;
         vector(x, 512, "event features")?;
         if !dt_seconds.is_finite() || dt_seconds < 0. {
             return Err(Error::new("elapsed seconds must be finite and nonnegative"));
         }
-        if !(0.0..=0.03).contains(&caps[0])
-            || !(0.0..=0.005).contains(&caps[1])
-            || !(0.0..=1.0).contains(&caps[2])
+        let max = &self.config.caps_max;
+        if !(0.0..=max.slow).contains(&caps[0])
+            || !(0.0..=max.identity).contains(&caps[1])
+            || !(0.0..=max.plastic).contains(&caps[2])
         {
             return Err(Error::new("update caps exceed the model contract"));
         }
@@ -248,9 +265,9 @@ impl Ethos5M {
         let mut next = state.clone();
         if step != Step::Padding {
             for (values, half_life) in [
-                (&mut next.f, 1800.),
-                (&mut next.a, 21600.),
-                (&mut next.plastic, 30. * 86400.),
+                (&mut next.f, self.config.half_life_seconds.fast),
+                (&mut next.a, self.config.half_life_seconds.affect),
+                (&mut next.plastic, self.config.half_life_seconds.plastic),
             ] {
                 let factor = (-std::f32::consts::LN_2 * dt_seconds / half_life).exp();
                 for v in values {
@@ -261,22 +278,25 @@ impl Ethos5M {
                 self.update(&mut next, x, caps)?;
             }
         }
-        let z = self
-            .readout
-            .forward(&join(&[&next.f, &next.a, &next.p, &next.i]))?;
+        let z = self.readout.forward(
+            &join(&[&next.f, &next.a, &next.p, &next.i]),
+            self.config.layernorm_eps,
+        )?;
         Ok(Transition { state: next, z })
     }
 
     /// Recompute the readout of a healthy checkpoint without consuming a frame or elapsed time.
     pub fn readout(&self, state: &State) -> Result<Vec<f32>> {
-        state.validate()?;
-        self.readout
-            .forward(&join(&[&state.f, &state.a, &state.p, &state.i]))
+        self.validate_state(state)?;
+        self.readout.forward(
+            &join(&[&state.f, &state.a, &state.p, &state.i]),
+            self.config.layernorm_eps,
+        )
     }
 
     fn update(&self, s: &mut State, x: &[f32], caps: [f32; 3]) -> Result<()> {
-        let e = self.encoder.forward(x)?;
-        let key = normalize(self.key.forward(&e)?)?;
+        let e = self.encoder.forward(x, self.config.layernorm_eps)?;
+        let key = normalize(self.key.forward(&e)?, self.config.plasticity.normalize_eps)?;
         let read: Vec<_> = s
             .plastic
             .chunks_exact(PLASTIC_WIDTH)
@@ -294,8 +314,11 @@ impl Ethos5M {
         blend(&mut s.p, &slow, gates[0]);
         let identity = self.identity.forward(&join(&[&s.p, &s.f, &s.a]), &s.i)?;
         blend(&mut s.i, &identity, gates[1]);
-        let value = normalize(self.value.forward(&s.f)?)?;
-        let rate = 0.05 * gates[2];
+        let value = normalize(
+            self.value.forward(&s.f)?,
+            self.config.plasticity.normalize_eps,
+        )?;
+        let rate = self.config.plasticity.eta * gates[2];
         for ((row, target), prior) in s
             .plastic
             .chunks_exact_mut(PLASTIC_WIDTH)
@@ -307,11 +330,13 @@ impl Ethos5M {
                 *cell += rate * (error * k);
             }
         }
-        let scale = (8.0 / norm(&s.plastic)?.max(1e-6)).min(1.0);
+        let scale = (self.config.plasticity.frobenius_bound
+            / norm(&s.plastic)?.max(self.config.plasticity.normalize_eps))
+        .min(1.0);
         for cell in &mut s.plastic {
             *cell *= scale;
         }
-        s.validate()
+        self.validate_state(s)
     }
 
     /// Score the supplied candidates and return every reference head, without changing state.
@@ -325,7 +350,7 @@ impl Ethos5M {
                 "a decision requires 1 to 32 candidates and a valid option",
             ));
         }
-        let query = normalize(self.query.forward(z)?)?;
+        let query = normalize(self.query.forward(z)?, self.config.plasticity.normalize_eps)?;
         let types = self.action_type.forward(z)?;
         let mut outcome = Vec::with_capacity(candidates.len());
         let mut scores = Vec::with_capacity(candidates.len());
@@ -338,11 +363,12 @@ impl Ethos5M {
             let mut hidden = self.outcome_hidden.forward(&join(&[z, &projected]))?;
             silu(&mut hidden);
             outcome.push(self.outcome_head.forward(&hidden)?);
-            let unit = normalize(projected)?;
+            let unit = normalize(projected, self.config.plasticity.normalize_eps)?;
             scores.push(if c.valid {
-                types[usize::from(c.type_id)] + 8.0 * dot(&query, &unit)
+                types[usize::from(c.type_id)]
+                    + self.config.score_temperature_scale * dot(&query, &unit)
             } else {
-                -1e9
+                self.config.invalid_candidate_fill
             });
         }
         finite(&scores, "candidate scores")?;
@@ -350,7 +376,10 @@ impl Ethos5M {
             scores,
             types,
             outcome,
-            next_event: normalize(self.next_event.forward(z)?)?,
+            next_event: normalize(
+                self.next_event.forward(z)?,
+                self.config.plasticity.normalize_eps,
+            )?,
             affect: self.affect_head.forward(z)?,
             attention: self.attention.forward(z)?,
         })

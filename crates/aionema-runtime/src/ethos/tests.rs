@@ -87,6 +87,42 @@ fn frame(n: u64, mode: Mode) -> EventInput {
 }
 
 #[test]
+fn event_metadata_matches_the_signed_and_unsigned_v1_ranges() {
+    let scope = request(vec![]).scope;
+    for index in 8..31 {
+        let mut input = frame(1, Mode::Active);
+        input.x[384 + index] = -0.5;
+        input.x[416 + index] = 1.;
+        assert_eq!(
+            frame_features(&input, &scope).is_ok(),
+            matches!(index, 9 | 10 | 18 | 20..=22),
+            "slot {index}"
+        );
+    }
+}
+
+#[test]
+fn legacy_checkpoints_retain_their_wire_format_and_reject_other_operators() {
+    let mut cp = replay(core(), request(vec![frame(1, Mode::Active)]), None)
+        .unwrap()
+        .checkpoint;
+    let saved = serde_json::to_value(&cp).unwrap();
+    assert!(saved["model"].get("operators_sha256").is_none());
+    let old = serde_json::from_value(saved).unwrap();
+    assert_eq!(
+        replay(core(), request(vec![]), Some(old))
+            .unwrap()
+            .checkpoint,
+        cp
+    );
+    // Same manifest and weights, with a syntactically valid checksum for a different operator set.
+    cp.model.operators_sha256 = Some("a".repeat(64));
+    cp.checksum = cp.checksum().unwrap();
+    let err = replay(core(), request(vec![]), Some(cp)).unwrap_err();
+    assert!(err.to_string().contains("operators differ"));
+}
+
+#[test]
 fn restored_trajectory_ignores_identical_last_event_across_padding_and_pins_state() {
     let core = core();
     let first = frame(1, Mode::Active);

@@ -8,17 +8,22 @@
 //! implementing the matching tokenizer, feature generation and retrieval is a host concern.
 
 use super::{Ethos5M, PARAMETER_COUNT, PARAMETERS, Tensor};
-use serde::de::{Error as _, MapAccess, Visitor};
+use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 const MODEL: &str = "model.safetensors";
+const CONFIG: &str = "model_config.json";
+const FEATURES: &str = "feature_schema.json";
+const ACTIONS: &str = "action_schema.json";
+mod golden;
+pub use golden::{VectorReport, verify_vectors};
 const PROJECTION: &str = "memory_projection.safetensors";
 const INITIAL: &str = "initial_state.safetensors";
 const HEADER_LIMIT: usize = 1 << 20;
@@ -40,6 +45,9 @@ pub struct Descriptor {
     pub state_schema: String,
     pub feature_schema: String,
     pub action_schema: String,
+    /// Omitted for the original fixed operators. Earlier readers ignored model_config.json.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operators_sha256: Option<String>,
 }
 
 pub struct LoadedCore {
@@ -127,34 +135,6 @@ fn invalid(message: impl Into<String>) -> AssetError {
     AssetError(message.into())
 }
 
-/// Read an object without JSON's usual last-key-wins behavior for arbitrary map keys.
-fn unique_map<'de, D, V>(d: D) -> std::result::Result<BTreeMap<String, V>, D::Error>
-where
-    D: Deserializer<'de>,
-    V: Deserialize<'de>,
-{
-    struct Unique<V>(PhantomData<V>);
-    impl<'de, V: Deserialize<'de>> Visitor<'de> for Unique<V> {
-        type Value = BTreeMap<String, V>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an object with unique keys")
-        }
-        fn visit_map<A: MapAccess<'de>>(
-            self,
-            mut map: A,
-        ) -> std::result::Result<Self::Value, A::Error> {
-            let mut out = BTreeMap::new();
-            while let Some((name, value)) = map.next_entry::<String, V>()? {
-                if out.insert(name, value).is_some() {
-                    return Err(A::Error::custom("duplicate key"));
-                }
-            }
-            Ok(out)
-        }
-    }
-    d.deserialize_map(Unique(PhantomData))
-}
-
 #[derive(Deserialize)]
 struct Dtypes {
     weights: String,
@@ -180,12 +160,254 @@ struct Manifest {
     feature_schema: String,
     action_schema: String,
     dtype: Dtypes,
-    #[serde(deserialize_with = "unique_map")]
     state_shapes: BTreeMap<String, Vec<usize>>,
-    #[serde(deserialize_with = "unique_map")]
     artifacts: BTreeMap<String, String>,
     encoder: Option<Encoder>,
     text_assets: Option<TextPaths>,
+}
+
+// ABI documents contain nested objects, including arrays of field declarations.
+// Deserializing directly to Value silently discards earlier conflicting definitions.
+struct Document(Value);
+
+impl<'de> Deserialize<'de> for Document {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Strict;
+        impl<'de> Visitor<'de> for Strict {
+            type Value = Document;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("JSON with unique object keys")
+            }
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Document, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some((key, Document(value))) = map.next_entry::<String, Document>()? {
+                    if out.insert(key, value).is_some() {
+                        return Err(A::Error::custom("duplicate key"));
+                    }
+                }
+                Ok(Document(Value::Object(out)))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Document, A::Error> {
+                let mut out = Vec::new();
+                while let Some(Document(value)) = seq.next_element()? {
+                    out.push(value);
+                }
+                Ok(Document(Value::Array(out)))
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Document, E> {
+                Ok(Document(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Document, E> {
+                Ok(Document(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Document, E> {
+                Ok(Document(v.into()))
+            }
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Document, E> {
+                Ok(Document(v.into()))
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Document, E> {
+                Ok(Document(v.into()))
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Document, E> {
+                Ok(Document(Value::Null))
+            }
+        }
+        d.deserialize_any(Strict)
+    }
+}
+
+fn document(name: &str, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_slice::<Document>(bytes)
+        .map(|d| d.0)
+        .map_err(|e| invalid(format!("{name}: {e}")))
+}
+
+fn fields(name: &str, actual: &Value, expected: &Value) -> Result<()> {
+    for (field, value) in expected.as_object().expect("fixed schema object") {
+        if actual.get(field) != Some(value) {
+            return Err(invalid(format!("unsupported {name} field: {field}")));
+        }
+    }
+    Ok(())
+}
+
+fn model_layout() -> Value {
+    json!({
+        "schema_version":"ethos-model-v1", "state_schema":"ethos-state-v1",
+        "architecture":"GRU-multiscale-delta-plasticity", "parameter_count":PARAMETER_COUNT,
+        "dims":{"event_input":512,"semantic":384,"metadata_values":32,"metadata_mask":32,
+            "memory_readout":64,"enc_hidden":384,"fast":384,"affect":128,"slow":320,
+            "identity":192,"readout_in":1024,"readout_out":384,"key":128,"value":128,
+            "plastic_matrix":[128,128],"action_types":16,"candidate_input":416,"candidate_proj":128,
+            "outcome_hidden":128,"outcome_dim":8,"affect_dim":8,"attention_dim":1,"max_candidates":32},
+        "gru_gate_order":"pytorch_r_z_n"
+    })
+}
+
+/// A configuration is an inference contract. Reject operators that this backend cannot execute.
+fn configuration(bytes: &[u8]) -> Result<super::InferenceConfig> {
+    let config = document(CONFIG, bytes)?;
+    fields(CONFIG, &config, &model_layout())?;
+    if config["dtype"]["weights"] != "float32"
+        || config["dtype"]["state"] != "float32"
+        || config["memory_projection"]["shape"] != json!([384, 64])
+    {
+        return Err(invalid("incompatible precision or memory projection"));
+    }
+    let operators: super::InferenceConfig =
+        serde_json::from_value(config).map_err(|e| invalid(format!("{CONFIG}: {e}")))?;
+    operators
+        .validate()
+        .map_err(|e| invalid(format!("{CONFIG}: {e}")))?;
+    Ok(operators)
+}
+
+const EVENT_FIELDS: [&str; 32] = [
+    "OBSERVATION",
+    "ACTION_EXECUTED",
+    "OUTCOME",
+    "SELF_TICK",
+    "IDLE_ADVANCE",
+    "SELF_REPORT",
+    "RESEARCH_INTERVENTION",
+    "OTHER_EVENT",
+    "log_dt_norm",
+    "time_phase_sin",
+    "time_phase_cos",
+    "direct_mention",
+    "reply_to_self",
+    "group_chat",
+    "private_chat",
+    "self_initiated",
+    "observable_novelty",
+    "explicit_goal_relevance",
+    "partner_reliability_est",
+    "observable_action_cost",
+    "observed_resource_delta",
+    "observed_goal_progress",
+    "observed_social_feedback",
+    "observed_outcome_success",
+    "semantic_vec_valid",
+    "memory_readout_valid",
+    "past_event_repetition",
+    "past_failure_rate_est",
+    "observed_resource_sufficiency",
+    "observed_available_goals_norm",
+    "permitted_candidates_norm",
+    "reserved_v1",
+];
+const ACTION_TYPES: [&str; 16] = [
+    "ignore",
+    "wait",
+    "reply",
+    "initiate",
+    "ask",
+    "recall",
+    "reflect",
+    "plan",
+    "accept",
+    "decline",
+    "defer",
+    "explore",
+    "continue_goal",
+    "abandon_goal",
+    "rest",
+    "request_tool",
+];
+
+fn event_layout() -> Value {
+    json!({
+            "schema_version":"ethos-event-v1","event_dim":512,
+            "encoder":{"model_id":"intfloat/multilingual-e5-small","prefix":"query: ",
+                "max_length":256,"pooling":"attention_mask_mean","l2_normalize":true},
+            "outcome_dims":["observed_resource_delta","observed_goal_progress","observed_action_cost",
+                "observed_partner_feedback","info_gain_proxy","observed_latency_norm","observed_success_binary","unmet_goal_flag"],
+            "affect_dims":["positive_affect","negative_affect","activation","stress","social_approach",
+                "social_avoidance","goal_engagement","fatigue"],
+            "segments":{
+                "semantic":{"start":0,"end":384,"length":384,"l2_normalized":true},
+                "metadata_values":{"start":384,"end":416,"length":32},
+                "memory_readout":{"start":448,"end":512,"length":64,"l2_normalized":true,"top_k":4},
+                "metadata_mask":{"start":416,"end":448,"length":32,"values":[0,1]}
+            }
+    })
+}
+
+fn features(bytes: &[u8]) -> Result<()> {
+    let mut doc = document(FEATURES, bytes)?;
+    // Both integral and floating encodings of the binary mask are valid.
+    let Some(mask) = doc.pointer_mut("/segments/metadata_mask/values") else {
+        return Err(invalid("missing event metadata mask values"));
+    };
+    if mask
+        .as_array()
+        .is_none_or(|a| a.len() != 2 || a[0].as_f64() != Some(0.) || a[1].as_f64() != Some(1.))
+    {
+        return Err(invalid("invalid event metadata mask values"));
+    }
+    *mask = json!([0, 1]);
+    fields(FEATURES, &doc, &event_layout())?;
+    let slots = doc["metadata_fields"]
+        .as_array()
+        .filter(|v| v.len() == EVENT_FIELDS.len())
+        .ok_or_else(|| invalid("expected 32 event metadata fields"))?;
+    for (index, (slot, name)) in slots.iter().zip(EVENT_FIELDS).enumerate() {
+        let lo = if matches!(index, 9 | 10 | 18 | 20..=22) {
+            -1.
+        } else {
+            0.
+        };
+        let hi = if index == 31 { 0. } else { 1. };
+        if slot["index"] != index
+            || slot["name"] != name
+            || slot["range"].as_array().is_none_or(|v| {
+                v.len() != 2 || v[0].as_f64() != Some(lo) || v[1].as_f64() != Some(hi)
+            })
+            || (index == 31
+                && (slot["fixed_value"].as_f64() != Some(0.)
+                    || slot["fixed_mask"].as_f64() != Some(0.)))
+            || (index == 8 && slot["formula"] != "clip(log1p(dt_s)/log1p(2592000), 0, 1)")
+        {
+            return Err(invalid(format!("invalid event metadata field {index}")));
+        }
+    }
+    Ok(())
+}
+
+fn candidate_layout() -> Value {
+    json!({
+        "schema_version":"ethos-action-v1","max_candidates":32,"candidate_dim":416,
+        "candidate_segments":{
+            "semantic":{"start":0,"end":384,"length":384},
+            "action_type_onehot":{"start":384,"end":400,"length":16},
+            "observable_values":{"start":400,"end":408,"length":8},
+            "observable_mask":{"start":408,"end":416,"length":8}
+        },
+        "candidate_meta_fields":["cost","complexity","urgency","goal_relevance","requires_llm",
+            "requires_external_effect","relationship_relevance","estimated_latency"]
+    })
+}
+
+fn actions(bytes: &[u8]) -> Result<()> {
+    let doc = document(ACTIONS, bytes)?;
+    fields(ACTIONS, &doc, &candidate_layout())?;
+    let types = doc["action_types"]
+        .as_array()
+        .filter(|v| v.len() == ACTION_TYPES.len())
+        .ok_or_else(|| invalid("expected 16 candidate action types"))?;
+    for (id, (entry, name)) in types.iter().zip(ACTION_TYPES).enumerate() {
+        if entry["id"] != id || entry["name"] != name {
+            return Err(invalid(format!("invalid candidate action type {id}")));
+        }
+    }
+    Ok(())
 }
 
 fn hex_digest(s: &str, len: usize) -> bool {
@@ -270,8 +492,8 @@ impl Bundle {
             "manifest.json",
             HEADER_LIMIT,
         )?;
-        let m: Manifest =
-            serde_json::from_slice(&bytes).map_err(|e| invalid(format!("manifest.json: {e}")))?;
+        let m: Manifest = serde_json::from_value(document("manifest.json", &bytes)?)
+            .map_err(|e| invalid(format!("manifest.json: {e}")))?;
         if m.model_id.trim().is_empty()
             || m.architecture != "GRU-multiscale-delta-plasticity"
             || m.parameter_count != PARAMETER_COUNT
@@ -291,7 +513,9 @@ impl Bundle {
         }
         if let Some(e) = &m.encoder {
             if e.id != "intfloat/multilingual-e5-small"
-                || !(hex_digest(&e.revision, 40) || hex_digest(&e.revision, 64))
+                || !(hex_digest(&e.revision, 40)
+                    || hex_digest(&e.revision, 64)
+                    || e.revision == "pinned-on-download")
             {
                 return Err(invalid(
                     "encoder must identify a pinned multilingual-e5-small revision",
@@ -312,7 +536,7 @@ impl Bundle {
         })
     }
 
-    fn descriptor(&self) -> Result<Descriptor> {
+    fn descriptor(&self, model: &Ethos5M) -> Result<Descriptor> {
         let m = &self.manifest;
         let model_sha256 = m
             .artifacts
@@ -326,6 +550,7 @@ impl Bundle {
             state_schema: m.state_schema.clone(),
             feature_schema: m.feature_schema.clone(),
             action_schema: m.action_schema.clone(),
+            operators_sha256: model.config().fingerprint(),
         })
     }
 
@@ -358,10 +583,33 @@ impl Bundle {
     }
 
     fn model(&self) -> Result<Ethos5M> {
+        // Earlier preencoded bundles pin only the model. Once an input
+        // declaration is present, its semantics must match this host's v1 ABI.
+        if self.manifest.artifacts.contains_key(FEATURES) {
+            features(&self.bounded_bytes(FEATURES, HEADER_LIMIT)?)?;
+        }
+        if self.manifest.artifacts.contains_key(ACTIONS) {
+            actions(&self.bounded_bytes(ACTIONS, HEADER_LIMIT)?)?;
+        }
         let spec: Vec<_> = PARAMETERS.iter().map(|v| (v.name, v.shape)).collect();
         let bytes = self.bounded_bytes(MODEL, 8 + HEADER_LIMIT + PARAMETER_COUNT * 4)?;
         let tensors = decode(&bytes, &spec, false)?;
-        Ethos5M::from_tensors(tensors).map_err(|e| invalid(format!("{MODEL}: {e}")))
+        let mut model =
+            Ethos5M::from_tensors(tensors).map_err(|e| invalid(format!("{MODEL}: {e}")))?;
+        if self.manifest.artifacts.contains_key(CONFIG) {
+            let bytes = self.bounded_bytes(CONFIG, HEADER_LIMIT)?;
+            model.config = configuration(&bytes)?;
+        } else if self
+            .root
+            .join(CONFIG)
+            .try_exists()
+            .map_err(|e| invalid(e.to_string()))?
+        {
+            return Err(invalid(
+                "model_config.json must be pinned in manifest.artifacts",
+            ));
+        }
+        Ok(model)
     }
 
     fn initial(&self) -> Result<()> {
@@ -391,15 +639,19 @@ impl Bundle {
 /// Load a core explicitly selected by the host. Its inputs are already encoded FP32 tensors.
 pub fn load_preencoded(root: &Path) -> Result<LoadedCore> {
     let bundle = Bundle::open(root)?;
-    bundle.verify_remaining(&[MODEL, INITIAL, PROJECTION])?;
+    load_core(&bundle)
+}
+
+fn load_core(bundle: &Bundle) -> Result<LoadedCore> {
+    bundle.verify_remaining(&[MODEL, INITIAL, PROJECTION, CONFIG, FEATURES, ACTIONS])?;
     bundle.initial()?;
     if bundle.manifest.artifacts.contains_key(PROJECTION) {
         bundle.projection()?;
     }
     let model = bundle.model()?;
     Ok(LoadedCore {
+        descriptor: bundle.descriptor(&model)?,
         model,
-        descriptor: bundle.descriptor()?,
     })
 }
 
@@ -416,6 +668,7 @@ pub fn verify_text_assets(root: &Path) -> Result<TextAssets> {
         .manifest
         .encoder
         .as_ref()
+        .filter(|e| hex_digest(&e.revision, 40) || hex_digest(&e.revision, 64))
         .ok_or_else(|| invalid("text assets lack a pinned encoder revision"))?;
     let paths = bundle
         .manifest
@@ -425,8 +678,8 @@ pub fn verify_text_assets(root: &Path) -> Result<TextAssets> {
     let required = [
         MODEL,
         PROJECTION,
-        "feature_schema.json",
-        "action_schema.json",
+        FEATURES,
+        ACTIONS,
         paths.encoder_weights.as_str(),
         paths.tokenizer.as_str(),
         paths.retriever.as_str(),
@@ -438,30 +691,24 @@ pub fn verify_text_assets(root: &Path) -> Result<TextAssets> {
     {
         return Err(invalid("each text asset needs a distinct, pinned path"));
     }
-    let mut verified = vec![MODEL, INITIAL, PROJECTION];
-    for name in [
-        "feature_schema.json",
-        "action_schema.json",
-        &paths.tokenizer,
-        &paths.retriever,
-    ] {
+    let mut verified = vec![MODEL, INITIAL, PROJECTION, CONFIG, FEATURES, ACTIONS];
+    for name in [&paths.tokenizer, &paths.retriever] {
         if !name.ends_with(".json") {
             continue;
         }
         let bytes = bundle.bounded_bytes(name, 32 << 20)?;
-        let json: serde_json::Value =
-            serde_json::from_slice(&bytes).map_err(|e| invalid(format!("{name}: {e}")))?;
+        let json = document(name, &bytes)?;
         if json.as_object().is_none_or(|o| o.is_empty()) {
             return Err(invalid(format!("expected a nonempty JSON object: {name}")));
         }
-        verified.push(name);
+        verified.push(name.as_str());
     }
     bundle.verify_remaining(&verified)?;
     bundle.initial()?;
-    let _ = bundle.model()?;
+    let model = bundle.model()?;
     let memory_projection = bundle.projection()?;
     Ok(TextAssets {
-        descriptor: bundle.descriptor()?,
+        descriptor: bundle.descriptor(&model)?,
         encoder_revision: encoder.revision.clone(),
         memory_projection,
     })
@@ -480,15 +727,8 @@ enum HeaderEntry {
     Tensor(HeaderTensor),
     Metadata(BTreeMap<String, String>),
 }
-#[derive(Deserialize)]
-struct Header(#[serde(deserialize_with = "unique_map")] BTreeMap<String, HeaderEntry>);
-
-/// Decode only after the tensor list, shapes and contiguous offsets account for the entire payload.
-fn decode(
-    bytes: &[u8],
-    spec: &[(&str, &[usize])],
-    unnamed_projection: bool,
-) -> Result<BTreeMap<String, Tensor>> {
+/// Parse and validate the common safetensors directory before interpreting any payload.
+fn tensor_blocks(bytes: &[u8]) -> Result<Vec<(String, HeaderTensor, &[u8])>> {
     let prefix = bytes
         .get(..8)
         .ok_or_else(|| invalid("truncated safetensors length"))?;
@@ -501,8 +741,9 @@ fn decode(
         .get(8..end)
         .filter(|v| v.first() == Some(&b'{'))
         .ok_or_else(|| invalid("invalid safetensors header"))?;
-    let Header(entries) = serde_json::from_slice(header)
-        .map_err(|e| invalid(format!("invalid safetensors header: {e}")))?;
+    let entries: BTreeMap<String, HeaderEntry> =
+        serde_json::from_value(document("safetensors header", header)?)
+            .map_err(|e| invalid(format!("invalid safetensors header: {e}")))?;
     let data = &bytes[end..];
     let mut blocks = vec![];
     for (name, entry) in entries {
@@ -516,27 +757,11 @@ fn decode(
             }
             (_, HeaderEntry::Tensor(t)) => t,
         };
-        let shape = if unnamed_projection {
-            Some(spec[0].1)
-        } else {
-            spec.iter().find(|(n, _)| *n == name).map(|p| p.1)
-        };
-        let shape = shape.ok_or_else(|| invalid(format!("unexpected tensor: {name}")))?;
         let [lo, hi] = tensor.data_offsets;
-        if name.is_empty()
-            || tensor.dtype != "F32"
-            || shape != tensor.shape
-            || hi > data.len()
-            || hi.checked_sub(lo) != Some(shape.iter().product::<usize>() * 4)
-        {
-            return Err(invalid(format!(
-                "wrong dtype, shape or byte extent: {name}"
-            )));
+        if name.is_empty() || lo >= hi || hi > data.len() {
+            return Err(invalid("invalid tensor extent"));
         }
-        blocks.push((lo, hi, name, tensor.shape));
-    }
-    if blocks.len() != spec.len() {
-        return Err(invalid("incomplete safetensors tensor list"));
+        blocks.push((lo, hi, name, tensor));
     }
     blocks.sort_unstable_by_key(|b| b.0);
     let mut cursor = 0;
@@ -549,17 +774,58 @@ fn decode(
     if cursor != data.len() {
         return Err(invalid("unclaimed safetensors payload"));
     }
-    let mut out = BTreeMap::new();
-    for (lo, hi, name, shape) in blocks {
-        let mut values = Vec::with_capacity((hi - lo) / 4);
-        for bytes in data[lo..hi].chunks_exact(4) {
-            let value = f32::from_le_bytes(bytes.try_into().expect("four-byte chunk"));
-            if !value.is_finite() {
-                return Err(invalid(format!("nonfinite FP32 value: {name}")));
-            }
-            values.push(value);
+    Ok(blocks
+        .into_iter()
+        .map(|(lo, hi, name, tensor)| (name, tensor, &data[lo..hi]))
+        .collect())
+}
+
+fn fp32(name: &str, bytes: &[u8]) -> Result<Vec<f32>> {
+    let mut values = Vec::with_capacity(bytes.len() / 4);
+    for chunk in bytes.chunks_exact(4) {
+        let v = f32::from_le_bytes(chunk.try_into().expect("four-byte chunk"));
+        if !v.is_finite() {
+            return Err(invalid(format!("nonfinite FP32 value: {name}")));
         }
-        out.insert(name, Tensor { shape, values });
+        values.push(v);
+    }
+    Ok(values)
+}
+
+/// Decode only after the tensor list, shapes and contiguous offsets account for the entire payload.
+fn decode(
+    bytes: &[u8],
+    spec: &[(&str, &[usize])],
+    unnamed_projection: bool,
+) -> Result<BTreeMap<String, Tensor>> {
+    let blocks = tensor_blocks(bytes)?;
+    if blocks.len() != spec.len() {
+        return Err(invalid("incomplete safetensors tensor list"));
+    }
+    let mut out = BTreeMap::new();
+    for (name, tensor, block) in blocks {
+        let shape = if unnamed_projection {
+            Some(spec[0].1)
+        } else {
+            spec.iter().find(|(n, _)| *n == name).map(|p| p.1)
+        };
+        let shape = shape.ok_or_else(|| invalid(format!("unexpected tensor: {name}")))?;
+        if tensor.dtype != "F32"
+            || shape != tensor.shape
+            || block.len() != shape.iter().product::<usize>() * 4
+        {
+            return Err(invalid(format!(
+                "wrong dtype, shape or byte extent: {name}"
+            )));
+        }
+        let values = fp32(&name, block)?;
+        out.insert(
+            name,
+            Tensor {
+                shape: tensor.shape,
+                values,
+            },
+        );
     }
     Ok(out)
 }
@@ -567,6 +833,99 @@ fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operator_binding_preserves_defaults_and_rejects_ambiguous_documents() {
+        let mut model = model_layout();
+        model["dtype"] = json!({"weights":"float32","state":"float32"});
+        model["memory_projection"] = json!({"shape":[384,64]});
+        let defaults = serde_json::to_value(crate::ethos::InferenceConfig::default()).unwrap();
+        model
+            .as_object_mut()
+            .unwrap()
+            .extend(defaults.as_object().unwrap().clone());
+        let load = |doc: &Value| configuration(&serde_json::to_vec(doc).unwrap());
+        assert_eq!(load(&model).unwrap().fingerprint(), None);
+        model["plasticity"]["eta"] = json!(0.15);
+        let fp = load(&model).unwrap().fingerprint().unwrap();
+        assert!(hex_digest(&fp, 64));
+        model["half_life_seconds"]["fast"] = json!(1200);
+        assert_ne!(load(&model).unwrap().fingerprint().unwrap(), fp);
+        let duplicate = model.to_string().replace(
+            r#""event_input":512"#,
+            r#""event_input":1,"event_input":512"#,
+        );
+        assert!(configuration(duplicate.as_bytes()).is_err());
+        assert!(document(ACTIONS, br#"{"action_types":[{"id":7,"id":2}]}"#).is_err());
+        model["dims"]["slow"] = json!(321);
+        assert!(load(&model).is_err());
+        model["dims"]["slow"] = json!(320);
+        model["layernorm_eps"] = json!(0);
+        assert!(load(&model).is_err());
+    }
+
+    #[test]
+    fn pinned_input_declarations_bind_segments_metadata_ranges_and_intent_order() {
+        let mut event = event_layout();
+        event["metadata_fields"] = Value::Array(
+            EVENT_FIELDS
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let range = match index {
+                        9 | 10 | 18 | 20 | 21 | 22 => [-1, 1],
+                        31 => [0, 0],
+                        _ => [0, 1],
+                    };
+                    json!({"index":index,"name":name,"range":range})
+                })
+                .collect(),
+        );
+        event["metadata_fields"][8]["formula"] = json!("clip(log1p(dt_s)/log1p(2592000), 0, 1)");
+        event["metadata_fields"][31]["fixed_value"] = json!(0);
+        event["metadata_fields"][31]["fixed_mask"] = json!(0);
+        event["segments"]["metadata_mask"]["values"] = json!([0.0, 1.0]);
+        features(&serde_json::to_vec(&event).unwrap()).unwrap();
+        for (path, wrong) in [
+            ("/event_dim", json!(513)),
+            ("/metadata_fields/16/range", json!([-1, 1])),
+            ("/metadata_fields/31/fixed_mask", json!(1)),
+            ("/segments/metadata_mask/start", json!(417)),
+            ("/segments/metadata_mask/values", json!([0, 2])),
+            ("/encoder/max_length", json!(512)),
+            ("/outcome_dims/0", json!("future_action")),
+        ] {
+            let mut changed = event.clone();
+            *changed.pointer_mut(path).unwrap() = wrong;
+            assert!(
+                features(&serde_json::to_vec(&changed).unwrap()).is_err(),
+                "{path}"
+            );
+        }
+        let mut action = candidate_layout();
+        action["action_types"] = Value::Array(
+            ACTION_TYPES
+                .iter()
+                .enumerate()
+                .map(|(id, name)| json!({"id":id,"name":name}))
+                .collect(),
+        );
+        actions(&serde_json::to_vec(&action).unwrap()).unwrap();
+        for (path, wrong) in [
+            ("/schema_version", json!("ethos-action-v2")),
+            ("/candidate_dim", json!(415)),
+            ("/action_types/15/name", json!("execute_tool")),
+            ("/action_types/1/id", json!(0)),
+            ("/candidate_segments/observable_mask/end", json!(415)),
+        ] {
+            let mut changed = action.clone();
+            *changed.pointer_mut(path).unwrap() = wrong;
+            assert!(
+                actions(&serde_json::to_vec(&changed).unwrap()).is_err(),
+                "{path}"
+            );
+        }
+    }
 
     fn fixture(header: &str, values: &[f32]) -> Vec<u8> {
         let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
