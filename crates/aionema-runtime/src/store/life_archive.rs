@@ -436,14 +436,20 @@ impl Ledger {
             if app != APPLICATION || !(1..=SCHEMA_VERSION).contains(&schema) {
                 return Err(StoreError::Occupied);
             }
-            if schema == SCHEMA_VERSION && !tables::native_schema(&tx)? {
+            // Restore points from the original v1 bundle implementation predate
+            // independent lives. Upgrade inside the same transaction, so keeping a
+            // local copy never migrates or otherwise mutates that destination.
+            if schema == 12 {
+                study::migrate_tx(&tx)?;
+            }
+            if schema >= 12 && !tables::native_schema(&tx)? {
                 return Err(StoreError::Format);
             }
             let existing = Self::read(&tx)?;
             if existing.birth().life_id != archive.snapshot.birth().life_id {
                 return Err(StoreError::Occupied);
             }
-            if schema != SCHEMA_VERSION || existing.revision > archive.snapshot.revision {
+            if schema < 12 || existing.revision > archive.snapshot.revision {
                 return Ok(RestoreStatus::KeptLocal);
             }
             let marker:Option<(i64,String,String)>=tx.query_row("SELECT source_revision,source_hash,baseline FROM archive_restore_point WHERE singleton=1",[],
@@ -499,6 +505,8 @@ impl Ledger {
 
 fn quiescent(db: &Connection) -> Result<bool> {
     let busy:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM life WHERE generation<>0 OR holder IS NOT NULL OR expires IS NOT NULL)
+        OR EXISTS(SELECT 1 FROM independent_lives) OR EXISTS(SELECT 1 FROM independent_history)
+        OR EXISTS(SELECT 1 FROM console_source_owners)
         OR EXISTS(SELECT 1 FROM research_sessions) OR EXISTS(SELECT 1 FROM revoked_editor_logins)
         OR EXISTS(SELECT 1 FROM model_registry_import) OR EXISTS(SELECT 1 FROM model_reviews)
         OR EXISTS(SELECT 1 FROM platform_media) OR EXISTS(SELECT 1 FROM reflections WHERE phase<>'completed' OR ticket IS NOT NULL)

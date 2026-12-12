@@ -60,7 +60,7 @@ Keep `aster.db` to inspect it again. Each `birth` needs a fresh database. Use an
 
 ## Knowledge across conversations
 
-In preview 0.1.0-alpha.5, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
+In a private chat, tell Aster “Moonbell means the end of a night shift.” Ask “What does Moonbell mean?” in a different registered room. The built-in policy can recall the meaning as an unverified claim. A model assigned to the destination sees the selected topic, content, basis and expression. It can choose its own reply or remain silent.
 
 Open **学习目录 → 知识与关系** as an administrator. The source room lists what people actually said, including conflicting accounts, self-reports, observed images and later corrections. Switch the view to **跨会话判断** to see the item, version, destination, purpose and decision. The local policy considers relevant subjects, directed trust and the life’s current attitudes. Raw attachments and the source identity stay in the source room.
 
@@ -103,3 +103,23 @@ For example, turn off jargon recommendations to stop supplying jargon catalog en
 ![Room-scoped learning and catalog recommendations in Aionema](../../assets/screens/room-learning.png)
 
 Move an existing life to another machine by opening a native archive in the console. [Life archives](import.en.md#life-archive)
+
+<a id="life-branches"></a>
+
+## Create an independent life branch
+
+1. Sign in as an administrator and choose a local console room. Say `moonstep means a night walk`. Check the source of that term in the learning catalog.
+2. Return to the chat. Choose **独立分支** → **新建分支** and name the new life. Select moonstep or start with an empty catalog. Choose **预览分支** to review the entries and fork point, then **确认创建独立分支** to create it.
+3. In the new branch, ask `What does moonstep mean?` and then say `driftbell means the next shift`. Choose **学习目录** to compare both catalogs. Only the child should know driftbell. Reopen the branch to continue the local simulation.
+
+Here the child inherited only the promise to bring the star chart. After the fork, the child learned about the south bank and Aster learned about the north slope. The parent column shows the currently visible records.
+
+![Local comparison of the parent and child](../../assets/screens/life-branches.png)
+
+Each new LifeId records its parent, room and fork revision. Choose up to 64 eligible expressions, slang entries, stickers or memories that you supplied directly in this room. Profiles, other people’s contributions, pre-upgrade history and restored records are excluded. Marking a source confidential, withdrawing it, correcting it or erasing it removes affected content from the child.
+
+Turning off a category’s recommendations in the parent room pauses new inheritance and suggestions from inherited entries in that category. Existing records and permitted conversation text remain visible. Re-enable recommendations to use those entries again.
+
+Only the creator can reopen a branch in its original room. Recreating a revoked account with the same name does not restore access.
+
+The branch uses local rules and simulated delivery receipts. The parent life archive covers the parent alone. Independent children stay in the original deployment. For manual memory edits, see [research mode](research.en.md).

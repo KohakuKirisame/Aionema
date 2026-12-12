@@ -40,6 +40,7 @@ function status(text) {
 }
 function loginView() {
   document.dispatchEvent(new Event("aionema-session-ended"));
+  $("life-branches-open").hidden = true;
   clearFinder();
   clearSources();
   bindingFetch++;
@@ -282,6 +283,7 @@ function media(m, alt, branch = false) {
   return img;
 }
 async function reload() {
+  $("life-branches-open").hidden = true;
   const room = store.rooms.find((r) => r.id === store.room);
   if (!room) return;
   const generation = ++store.request;
@@ -317,6 +319,11 @@ async function reload() {
   );
   if (generation !== store.request) return;
   store.research = mode.session;
+  $("life-branches-open").hidden =
+    !!mode.session ||
+    store.lifecycle !== "active" ||
+    room.scope.platform !== "console" ||
+    !room.can_send;
   $("research-bar").hidden = !mode.session;
   $("ethos-open").hidden = !mode.session || store.ethosProbe !== "ready";
   $("ethos-fault").hidden = !mode.session || store.ethosProbe !== "invalid";

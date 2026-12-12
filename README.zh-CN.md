@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.zh-CN.md">认识 Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.zh-CN.md">复现实验</a></p>
 
-**0.1.0-alpha.12 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.12) · [部署指南](docs/guides/deploy.zh-CN.md)
+**0.1.0-alpha.13 预览版**提供 Windows、macOS 和 Linux 一键启动包、Docker Compose 部署和可直接复制的部署 Prompt。[下载预览版](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.13) · [部署指南](docs/guides/deploy.zh-CN.md)
 
 ## 聊过的话，有迹可循
 
@@ -19,6 +19,10 @@
 ![恒宇聊天管理台](assets/screens/console.png)
 
 **在 QQ 或 Telegram 里聊天。** 原生适配器把提及、引用、图片和平台回执交给同一个恒宇宿主，两套接口均已通过本地协议验收。[平台接入说明](docs/guides/platforms.zh-CN.md)
+
+## 同一个约定，两段经历
+
+Aster 和弦月都记得你答应周六带上星图。后来，你只告诉 Aster 今晚去北坡观测，只告诉弦月明早在南岸集合。打开两个学习目录，就能看到它们从哪一刻开始拥有不同的记忆。 [创建独立生命分支](docs/guides/chat.zh-CN.md#life-branches)
 
 ## 试试另一种记忆
 

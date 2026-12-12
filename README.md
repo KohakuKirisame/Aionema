@@ -19,45 +19,36 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.12 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+恒宇是一个独立的 Rust 数字生命研究平台。先和 Aster 聊天，再从它记得的一件事出发，让两段不同的经历继续发展。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.12) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+Aionema is an independent Rust platform for digital life research. Chat with Aster, follow a memory back to its source, then watch two lives take different paths from the same starting point.
 
-**Ethos5M · 可选的持续人格核心。** 恒宇可以在本机载入冻结权重，让同一组候选面对不同的个体状态，再比较下一步行动的评分。预览版提供 FP32 推理、研究分支探针与可恢复的影子回放。
+<p align="center">
+  <a href="https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.13"><strong>下载预览版 · Download 0.1.0-alpha.13</strong></a>
+  &nbsp; · &nbsp; <a href="docs/README.md">使用文档 · Docs</a>
+</p>
 
-**Optional persistent personality.** Ethos5M scores candidate actions against a scoped individual state using frozen local weights. Compare choices in a research branch or resume a CPU replay from its checkpoint. [中文接入指南](docs/guides/ethos.zh-CN.md) · [Inference guide](docs/guides/ethos.en.md)
+## 同一个约定，两段经历 · One promise, two histories
 
-**训练权重验证 · Trained weights.** 首份训练导出包已通过五组数值对照。恒宇按包内配置读取优化后的推理参数。The local verifier checks every state tensor and prediction head against the model’s reference vectors.
+Aster 和弦月都记得你答应周六带上星图。后来，你只告诉 Aster 今晚去北坡观测，只告诉弦月明早在南岸集合。打开两个学习目录，就能看到它们从哪一刻开始拥有不同的记忆。
 
-## 会话与学习目录 · Chat and learning
+Aster and Crescent both remember your promise to bring a star chart on Saturday. Only Aster knows where to watch the sky tonight. Only Crescent knows where to meet in the morning. Open their catalogs side by side to see where their histories diverged.
 
-在管理台里和 Aster 聊几句，教它一句群里的黑话，发一个常用表情。打开条目，就能看到它从哪句话学来。部署者与授权管理员查看资料，群成员通过聊天适配器互动。
+![弦月和 Aster 的学习目录 · The two lives side by side](assets/screens/life-branches.png)
 
-Chat with Aster, teach it a group expression, or share a sticker. Open an entry to see the message behind it. The console is for the deployer and authorized administrators. Members interact through their chat adapter.
+**聊天与学习。** 表达、黑话、表情包、人物画像和记忆都有出处。部署者与授权管理员可按会话查看和检索，群成员通过聊天平台互动。QQ 和 Telegram 已通过本地协议验收，实群试点待指定。[聊天指南](docs/guides/chat.zh-CN.md) · [平台接入](docs/guides/platforms.zh-CN.md)
 
-![恒宇聊天管理台 · Aionema operator console](assets/screens/console.png)
+**Chat and learning.** Inspect the source of a phrase, a sticker, a profile or a memory. Administrators can control collection and suggestions separately in each room. Members use their existing chat clients. QQ and Telegram have passed local protocol tests. [Chat guide](docs/guides/chat.en.md) · [Platform adapters](docs/guides/platforms.en.md)
 
-**研究模式 · Research mode.** 同一条黑话可以在实验分支里有另一种释义。管理员能修改表达、黑话、表情包、人物画像和记忆，查看模型接下来会读到什么。要修订日常主线，管理台会同时显示原版本与拟提交的内容。
+**新的生命，独立的身份。** 每个分支都有自己的 LifeId，记录父主体和分叉点。本机模拟对话只写入分支。要研究改变记忆的效果，可以在限时研究会话中修订条目，预览实际模型输入。[独立生命分支](docs/guides/chat.zh-CN.md#life-branches) · [研究模式](docs/guides/research.zh-CN.md)
 
-Change a phrase, a sticker or a memory on a checkpoint branch and inspect the next model input. A separate mainline repair shows the original and revised versions side by side before confirmation.
+**A separate identity.** Each new life has a LifeId, a parent and a recorded fork point. Local simulation keeps new conversations on that branch. For controlled edits to a memory, use a time-limited research session and inspect the resulting model input. [Life branches](docs/guides/chat.en.md#life-branches) · [Research mode](docs/guides/research.en.md)
 
-**QQ 与 Telegram · Platform adapters.** QQ 的 OneBot v11 和 Telegram Bot API 接入都已通过本地协议验收。它们保留引用、媒体与平台回执，让群成员继续使用自己的聊天客户端。Both adapters have been exercised with local platform simulators. [中文接入说明](docs/guides/platforms.zh-CN.md) · [Platform guide](docs/guides/platforms.en.md)
+## 让人格状态可以复验 · Inspect persistent personality
 
-**换模型，延续对话。** 选一条承诺或一句黑话，让两个模型在同一检查点回答，再为当前会话选用其中一个。回到先前的模型，刚刚发生的聊天也保留在 Aster 的经历里。[模型切换指南](docs/guides/providers.zh-CN.md#switch-model)
+可选的 **Ethos5M** 用个体状态为行动候选打分。首份训练权重已通过五组参考向量的逐值核验。研究者可在本机比较评分、恢复神经状态检查点，并用模型实际导出的配置复验结果。[中文接入指南](docs/guides/ethos.zh-CN.md)
 
-**Keep the conversation when the model changes.** Compare two services on the same promise or expression, then choose which one answers the room. Restoring an earlier binding preserves the messages Aster has received and sent. [Compare and switch](docs/guides/providers.en.md#switch-model)
-
-**可以学会，也可以少用。** 表达、黑话和表情在每个会话分别控制自动学习与目录推荐。Aster 仍能理解刚刚听到的原话。Each room can learn expressions, slang and stickers independently of what the catalog recommends for replies. [中文说明](docs/guides/chat.zh-CN.md#catalog-settings) · [Room learning settings](docs/guides/chat.en.md#catalog-settings)
-
-**从旧档找到一句话的来历。** 将 MaiBot 旧档里的黑话映射到会话，预览后写入。再问 Aster 这句话的意思，点击「查看回答依据」即可追溯来源。[旧档导入](docs/guides/import.zh-CN.md)
-
-**Follow an old phrase back to its source.** Map an archived entry to a room, review the result and ask Aster about it. Open the sources beside the reply to see the record that was available for that decision. [Archive import](docs/guides/import.en.md)
-
-**核实旧消息 · Verify historical receipt.** 旧聊天记录缺少收件依据时，原文先进入管理员档案。核实后可以引用，撤销后停止使用。 Historical messages with uncertain delivery enter the administrator archive. Verification makes a source available to its room, and withdrawal removes it from recall.
-
-**只用一个文件，接着聊。** 从管理台下载 `.lifebundle`。换台机器，导入它，就能找回同一个 LifeId 和已保存的会话资料。Restore a life from one file, even when the previous machine is offline. [恢复指南](docs/guides/import.zh-CN.md#life-archive) · [Restore a life](docs/guides/import.en.md#life-archive)
-
-**多份备份，同一个旧主体。** 登记旧部署的稳定来源后，新旧快照沿用同一 LifeId。管理员可以在只读影子工作台核对历史和收件依据。Register a source once and inspect its later snapshots under the same life identity. [中文说明](docs/guides/import.zh-CN.md#offline-continuity) · [Offline continuity](docs/guides/import.en.md#offline-continuity)
+**Ethos5M** scores candidate actions against an individual state. Load a frozen model locally, verify its exported reference vectors, and resume a preencoded CPU replay. Everyday chat defaults to structured personality. [Inference guide](docs/guides/ethos.en.md)
 
 ## 星空下的约定 · A promise under the stars
 
@@ -70,9 +61,9 @@ Aster promised the group a red star chart, then corrected the color. A month lat
 
 ## 认识恒宇 · Meet Aionema
 
-恒宇是独立的 Rust 数字生命研究平台。我们想知道，同一个数字主体经历了不同的事，下次还会做出同样的选择吗？
+如果同一个数字主体经历了不同的事，下次还会做出同样的选择吗？
 
-Aionema is an independent Rust platform for digital life research. If the same digital mind had lived through something different, would it make the same choice?
+If the same digital mind had lived through something different, would it make the same choice?
 
 - **重启之后，还是它。** 再次打开数据库，同一个 LifeId 带着两版承诺回来。<br>
   **A familiar life after a restart.** Reopen the database and find the same LifeId, the original promise and its correction.
@@ -95,8 +86,6 @@ A follow-up about the chart belongs to the same conversation. Aster can consider
 
 ## 睡眠中的记忆 · Memory during sleep
 
-随本版提供 · Included in this preview.
-
 反思作业可以整理有来源的原话，也可以提出假设、想象或自传叙述。主线只会按当前来源取回核验过的摘录。撤回证据后，相关作业和派生索引会失效。
 
 Aster can revisit a promise while asleep. An extract can be recalled with its source. A counterfactual or imagined scene stays in its own record. Background work can be cancelled while it is running.
@@ -117,6 +106,11 @@ One observer learns a watchword from another. Both keep their own history. Repla
 
 | 想做什么 · What brings you here? | 简体中文 | English |
 | --- | --- | --- |
+| 一键安装或使用 Docker · Install on Windows, macOS or Linux | [部署指南](docs/guides/deploy.zh-CN.md) | [Deployment guide](docs/guides/deploy.en.md) |
+| 交给部署助手 · Ask an assistant to install Aionema | [部署 Prompt](docs/guides/deploy-prompt.zh-CN.md) | [Deployment prompt](docs/guides/deploy-prompt.en.md) |
+| 用一份文件找回同一主体 · Restore the same life from one file | [生命档案](docs/guides/import.zh-CN.md#life-archive) | [Life archives](docs/guides/import.en.md#life-archive) |
+| 预览并带入 MaiBot 旧资料 · Review legacy profiles, phrases and memories | [旧档导入](docs/guides/import.zh-CN.md) | [Archive import](docs/guides/import.en.md) |
+| 按会话比较、切换和回退模型 · Compare, switch and restore a room model | [模型切换](docs/guides/providers.zh-CN.md#switch-model) | [Switching guide](docs/guides/providers.en.md#switch-model) |
 | 体验聊天回放，保存并唤醒 Aster · Watch the conversation and reopen a saved life | [聊天机器人用户指南](docs/guides/chat.zh-CN.md) | [Chat companion guide](docs/guides/chat.en.md) |
 | 比较两种提名策略，复核证据和成本 · Compare attention policies and audit their evidence and cost | [科研使用指南](docs/guides/research.zh-CN.md) | [Research guide](docs/guides/research.en.md) |
 | 换用自己的模型 · Replay with your model service | [模型服务接入](docs/guides/providers.zh-CN.md) | [Model providers](docs/guides/providers.en.md) |
@@ -126,8 +120,6 @@ One observer learns a watchword from another. Both keep their own history. Repla
 Bring your own OpenAI, DeepSeek, Qwen, Gemini or OpenAI-compatible endpoint to the same conversation. Each decision carries the model identity and the usage returned by the service.
 
 **研究预览 · Research preview.** 默认回放使用合成事件、固定模型选择和模拟发送器。The default replay runs locally with synthetic events, fixed model choices and a simulated sender.
-
-QQ 与 Telegram 的实群试点仍待指定。Live QQ and Telegram pilots await a designated test room.
 
 [文档 · Docs](docs/README.md) · [源码 · Source](crates) · [反馈 · Issues](https://github.com/KohakuKirisame/Aionema/issues)
 

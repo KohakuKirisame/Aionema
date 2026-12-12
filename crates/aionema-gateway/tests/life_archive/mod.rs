@@ -444,5 +444,12 @@ fn shadow_download_and_restore_preserve_the_offline_route_boundary() {
         404
     );
     assert_eq!(upload(&shadow, &data).status(), 404);
+    for path in [
+        "/api/rooms/example/branches",
+        "/api/rooms/example/branches/preview",
+        "/api/rooms/example/branches/00000000-0000-4000-8000-000000000001/messages",
+    ] {
+        assert_eq!(shadow.post(path, json!({})).status(), 404);
+    }
     assert!(download(&shadow).0.archive.shadow);
 }

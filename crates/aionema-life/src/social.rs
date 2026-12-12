@@ -155,6 +155,12 @@ impl Predictions {
             }
         }
     }
+    /// Drop predictions about a retired response while retaining forecasts
+    /// grounded in the author's independent observation.
+    pub fn retire_deliveries(&mut self, requests: &BTreeSet<String>) {
+        self.0
+            .retain(|p| p.expected != Signal::Delivery || !requests.contains(&p.basis));
+    }
     pub fn receipt(&mut self, request: &str, at: i64, delivered: bool) {
         if let Some(p) = self.0.iter_mut().find(|p| {
             p.basis == request

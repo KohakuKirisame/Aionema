@@ -15,6 +15,7 @@
 !crates/aionema-gateway/web/app.js
 !crates/aionema-gateway/web/archive-review.js
 !crates/aionema-gateway/web/life-archive.js
+!crates/aionema-gateway/web/life-branches.js
 !crates/aionema-gateway/web/learning-settings.js
 !assets/
 !assets/brand/

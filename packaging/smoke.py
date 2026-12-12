@@ -175,6 +175,43 @@ class Console:
         assert any(i["kind"] == "jargon" and i["label"] == "sunmark" for i in self.call(path+"/catalog")["items"])
         assert self.call("/api/rooms/"+state["rooms"][0]["id"]+"/learning-settings")["settings"] == default
 
+    def verify_life_branch(self, state, seed):
+        room = state["rooms"][0]["id"]
+        base = f"/api/rooms/{room}"
+        path = base + "/branches"
+        listing = self.call(path)
+        assert listing["parent"] == state["life"]
+        if seed:
+            source, = [v for v in listing["sources"] if v["kind"] == "jargon" and v["label"] == "moonstep"]
+            selection = {"name":"Release branch", "items":[source["id"]]}
+            preview = self.call(path + "/preview", selection)
+            assert preview["parent"] == state["life"]
+            assert [v["id"] for v in preview["items"]] == selection["items"]
+            assert not self.call(path)["branches"]
+            confirmed = {**selection, "receipt": preview["receipt"]}
+            saved = self.call(path, confirmed)
+            assert self.call(path, confirmed) == saved
+            child = saved["branch"]
+            assert child["life"] != state["life"] and child["parent"] == state["life"]
+            assert child["checkpoint"] == preview["checkpoint"]
+            assert child["checkpoint_hash"] == preview["checkpoint_hash"]
+            assert not saved["messages"] and [v["id"] for v in saved["inherited"]] == selection["items"]
+            send = path + "/" + child["life"] + "/messages"
+            answer = self.call(send, {"id":"child-question", "text":"What does moonstep mean?"})
+            assert "a night walk" in answer["messages"][-1]["text"]
+            self.call(send, {"id":"child-fact", "text":"driftbell means a private shift"})
+            listing = self.call(path)
+        child, = listing["branches"]
+        assert child["parent"] == state["life"] and child["life"] != state["life"]
+        view = self.call(path + "/" + child["life"])
+        assert view["branch"] == child
+        assert view["branch"]["turns"] == 2
+        assert "a night walk" in str(view["messages"])
+        assert [v["label"] for v in view["inherited"]] == ["moonstep"]
+        assert any(v["label"] == "driftbell" for v in view["catalog"])
+        assert all(v["label"] != "driftbell" for v in self.call(base+"/catalog")["items"])
+        assert "driftbell" not in str(self.call(base+"/messages"))
+
     def life_file(self, life):
         request = urllib.request.Request(self.base+"/api/life-archive/export")
         with self.client.open(request,timeout=20) as response:
@@ -201,7 +238,7 @@ class Console:
             time.sleep(0.25)
         raise RuntimeError("The Aionema health endpoint did not become ready")
 
-    def verify(self, token, seed):
+    def verify(self, token, seed, restored_parent=False):
         self.ready()
         try:
             self.call("/api/state")
@@ -223,6 +260,11 @@ class Console:
         self.verify_import(state, seed)
         self.verify_pending_messages(state, seed)
         self.verify_learning_settings(state, seed)
+        if restored_parent:
+            branch_info = self.call(f"/api/rooms/{room}/branches")
+            assert not branch_info["sources"] and not branch_info["branches"]
+        else:
+            self.verify_life_branch(state, seed)
         if seed:
             restored = self.import_life(self.life_file(state["life"]))
             assert restored["disposition"] == "preserved" and restored["current"]
@@ -484,7 +526,7 @@ def check_life_file(exe, importer, root, life, data):
         process = subprocess.Popen([exe,"serve"],env=env,stdout=stream,stderr=stream)
         try:
             restored = Console(port)
-            assert restored.verify(token,False) == life
+            assert restored.verify(token, False, restored_parent=True) == life
             state = restored.call("/api/state")
             assert state["profiles"]["items"] == []
             room = state["rooms"][0]["id"]
@@ -553,7 +595,7 @@ def native(package):
                 finally:
                     stop(process)
         check_life_file(exe, importer, tmp, identity, data)
-        print(f"Verified launcher, authentication, chat, learning, restart and file-only recovery for {package.name}")
+        print(f"Verified launcher, authentication, chat, learning, independent branches, restart and file-only recovery for {package.name}")
 
 
 def check_document_context():
@@ -593,7 +635,7 @@ def container():
         assert Console(port).verify(token, False) == first
         binary = subprocess.run(prefix + ["exec", "-T", "aionema", "aionema", "health"], env=env, check=True, capture_output=True)
         assert b"ready" in binary.stdout
-        print("Verified Compose health, authentication, chat, named-volume persistence and restart")
+        print("Verified Compose health, authentication, chat, independent branches, named-volume persistence and restart")
     finally:
         subprocess.run(prefix + ["down", "--volumes"], env=env, check=False)
 

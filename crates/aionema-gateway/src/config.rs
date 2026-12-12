@@ -5,6 +5,7 @@ mod models;
 use crate::HostError;
 use aionema_life::Scope;
 use aionema_runtime::provider::{ApiModel, Profiles};
+use aionema_runtime::store::{branches::BranchIdentity, editor::EditorIdentity};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -60,19 +61,32 @@ impl Settings {
           CREATE TABLE IF NOT EXISTS room_models (room TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES profiles(name));
         ")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 1 {
+        if version > 2 {
             return Err(HostError::Bad(
                 "unsupported operator settings database version",
             ));
         }
-        if version == 0 {
+        if version < 2 {
             let tx = rusqlite::Transaction::new_unchecked(
                 &conn,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS profile_versions(name TEXT PRIMARY KEY REFERENCES profiles(name) ON DELETE CASCADE,generation TEXT NOT NULL);
+            if version == 0 {
+                tx.execute_batch("CREATE TABLE IF NOT EXISTS profile_versions(name TEXT PRIMARY KEY REFERENCES profiles(name) ON DELETE CASCADE,generation TEXT NOT NULL);
                 INSERT OR IGNORE INTO profile_versions SELECT name,lower(hex(randomblob(16))) FROM profiles;
-                PRAGMA user_version=1;")?;
+                ")?;
+            }
+            // A stable local account generation is independent of its display name and
+            // credentials. Recreating an administrator never transfers authorship.
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS operator_generations(
+                    name TEXT PRIMARY KEY REFERENCES operators(name) ON DELETE CASCADE,
+                    principal TEXT NOT NULL UNIQUE);
+                INSERT OR IGNORE INTO operator_generations SELECT name,lower(hex(randomblob(32))) FROM operators;
+                CREATE TRIGGER IF NOT EXISTS register_operator_generation AFTER INSERT ON operators
+                    BEGIN
+                        INSERT INTO operator_generations VALUES (NEW.name,lower(hex(randomblob(32))));
+                    END;
+                PRAGMA user_version=2;")?;
             tx.commit()?;
         }
         #[cfg(unix)]
@@ -184,14 +198,40 @@ impl Settings {
     }
     pub(crate) fn with_operator<T>(
         &mut self,
-        who: &aionema_runtime::store::editor::EditorIdentity,
+        who: &EditorIdentity,
         operation: impl FnOnce() -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        self.with_login(who, |_| operation())
+    }
+
+    pub(crate) fn with_branch_operator<T>(
+        &mut self,
+        who: &EditorIdentity,
+        operation: impl FnOnce(&BranchIdentity) -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        self.with_login(who, |tx| {
+            let principal = tx.query_row(
+                "SELECT principal FROM operator_generations WHERE name=?1",
+                [&who.operator],
+                |row| row.get(0),
+            )?;
+            operation(&BranchIdentity {
+                editor: who.clone(),
+                principal,
+            })
+        })
+    }
+
+    fn with_login<T>(
+        &mut self,
+        who: &EditorIdentity,
+        operation: impl FnOnce(&Connection) -> Result<T, HostError>,
     ) -> Result<T, HostError> {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         Self::login_expiry(&tx, who)?;
-        let result = operation()?;
+        let result = operation(&tx)?;
         tx.commit()?;
         Ok(result)
     }

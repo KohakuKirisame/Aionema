@@ -4,6 +4,7 @@ pub mod activity;
 pub mod archive;
 pub mod attention;
 pub mod binding;
+pub mod branches;
 pub mod chat;
 pub mod continuity;
 mod delivery;
@@ -31,7 +32,7 @@ pub use delivery::{DeliveryStatus, Lease, ReceiptLookup};
 
 const APPLICATION: i32 = 0x41494f4e;
 const FORMAT: u16 = 1;
-const SCHEMA_VERSION: i64 = 12;
+const SCHEMA_VERSION: i64 = 13;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -403,6 +404,29 @@ impl Ledger {
         governance_clock: bool,
         change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
     ) -> Result<T> {
+        self.transact_impl(clock, operation, governance_clock, None, change)
+    }
+
+    /// The caller attests that all potentially changed fork inputs belong to
+    /// this exact room. Multi-scope governance always uses the global path.
+    fn change_in_room<T>(
+        &mut self,
+        clock: &impl Clock,
+        operation: &str,
+        room: &aionema_life::Scope,
+        change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
+    ) -> Result<T> {
+        self.transact_impl(clock, operation, false, Some(room), change)
+    }
+
+    fn transact_impl<T>(
+        &mut self,
+        clock: &impl Clock,
+        operation: &str,
+        governance_clock: bool,
+        room: Option<&aionema_life::Scope>,
+        change: impl FnOnce(&Transaction<'_>, &mut Snapshot, i64) -> Result<(T, bool)>,
+    ) -> Result<T> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -442,6 +466,7 @@ impl Ledger {
         };
         tx.execute_batch("RELEASE state_change")?;
         if changed {
+            branches::reconcile(&tx, &snapshot, operation, room, at)?;
             life_archive::retain_previous_anchor(&tx, snapshot.revision)?;
             if snapshot.is_shadow() && at > floor {
                 tx.execute("UPDATE life SET wall_floor=?1", [at])?;
@@ -520,7 +545,7 @@ impl Ledger {
     }
 
     pub fn observe(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
-        self.change(clock, "observe", |tx, state, at| {
+        self.change_in_room(clock, "observe", &event.scope.clone(), |tx, state, at| {
             let changed = Self::observe_tx(tx, state, event, at)?;
             Ok((changed, changed))
         })
@@ -609,7 +634,7 @@ impl Ledger {
         }
         editor::writable(&self.connection, &scope, started)?;
         let turn = base.subject.prepare_turn(id, started, model)?;
-        let accepted = self.change(clock, "decision", |tx, state, at| {
+        let accepted = self.change_in_room(clock, "decision", &scope, |tx, state, at| {
             if at < started {
                 return Err(Error::Clock.into());
             }

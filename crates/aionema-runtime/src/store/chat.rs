@@ -227,23 +227,42 @@ impl Ledger {
         if !grant.scope.is_complete() {
             return Err(Error::Scope.into());
         }
-        self.change(clock, "grant_chat_scope", |_, s, _| {
-            s.active()?;
-            let mut grants = s.grants().to_vec();
-            if let Some(existing) = grants.iter_mut().find(|g| g.scope == grant.scope) {
-                if *existing == grant {
-                    return Ok(((), false));
+        self.change_in_room(
+            clock,
+            "grant_chat_scope",
+            &grant.scope.clone(),
+            |_, s, _| {
+                s.active()?;
+                let mut grants = s.grants().to_vec();
+                if let Some(existing) = grants.iter_mut().find(|g| g.scope == grant.scope) {
+                    if *existing == grant {
+                        return Ok(((), false));
+                    }
+                    *existing = grant;
+                } else {
+                    grants.push(grant);
                 }
-                *existing = grant;
-            } else {
-                grants.push(grant);
-            }
-            s.subject.grants = Some(grants);
-            Ok(((), true))
-        })
+                s.subject.grants = Some(grants);
+                Ok(((), true))
+            },
+        )
     }
 
     pub fn receive_chat(&mut self, input: ChatInput, clock: &impl Clock) -> Result<bool> {
+        self.receive_chat_as(input, None, clock)
+    }
+
+    pub(super) fn receive_chat_as(
+        &mut self,
+        input: ChatInput,
+        owner: Option<&branches::BranchIdentity>,
+        clock: &impl Clock,
+    ) -> Result<bool> {
+        if owner.is_some()
+            && (input.platform_media.is_some() || input.platform_fingerprint.is_some())
+        {
+            return Err(Error::Scope.into());
+        }
         if input.text.len() > 16 * 1024
             || input.display.chars().count() > 128
             || input.speaker.len() > 200
@@ -252,7 +271,7 @@ impl Ledger {
             return Err(Error::InvalidEvent.into());
         }
         let media = input.attachment.as_deref().map(inspect).transpose()?;
-        self.change(clock, "chat_observe", |tx, s, at| {
+        self.change_in_room(clock, "chat_observe", &input.scope.clone(), |tx, s, at| {
             s.active()?;
             if s.subject.grant(&input.scope).is_none() {
                 return Err(Error::Scope.into());
@@ -315,7 +334,11 @@ impl Ledger {
                     media,
                 },
             };
+            let id=e.id.clone();
             let changed = Self::observe_tx(tx, s, e, at)?;
+            if changed {
+                if let Some(who)=owner {branches::attribute(tx,s,who,s.event(&id).ok_or(StoreError::Format)?,at)?;}
+            }
             Ok((changed, changed))
         })
     }
@@ -348,7 +371,7 @@ impl Ledger {
 
     /// A verified platform recall remains effective while cognition is suspended.
     pub fn recall_chat(&mut self, event: Event, clock: &impl Clock) -> Result<bool> {
-        self.change(clock, "chat_recall", |tx, s, at| {
+        self.change_in_room(clock, "chat_recall", &event.scope.clone(), |tx, s, at| {
             let EventKind::Withdraw { question } = &event.kind else {
                 return Err(Error::InvalidEvent.into());
             };

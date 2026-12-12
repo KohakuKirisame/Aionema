@@ -17,7 +17,7 @@ From an extracted release, use `aionema-ethos.exe` on Windows. To build the exec
 
 ## Use an exported model
 
-Extract the publisher’s archive to a separate directory containing `manifest.json` and `model.safetensors`. Keep the exported `model_config.json`, projection and numerical reference vectors together. The manifest pins the actual inference parameters, including decay half-lives, update limits, plastic learning rate, norm bound, normalization constants and ranking scale. Legacy tensor-only bundles use the original reference defaults. Resume a checkpoint with the same model and operator binding.
+Extract the publisher’s archive to a separate directory containing `manifest.json` and `model.safetensors`. Keep the exported `model_config.json`, projection and numerical reference vectors together. The manifest pins the actual inference parameters, including decay half-lives, update limits, plastic learning rate, norm bound, normalization constants and ranking scale. Read the effective values in the `operators` field of `inspect`. The first tested export sets `plasticity.eta` to 0.15. The CLI shows its FP32 representation as 0.15000000596046448. Legacy tensor-only bundles use the original reference defaults. Resume a checkpoint with the same model and operator binding.
 
 ```sh
 ./aionema-ethos inspect ./ethos-5m-open-v0.1.0

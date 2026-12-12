@@ -582,7 +582,7 @@ impl Ledger {
         confirm_life: LifeId,
         clock: &impl Clock,
     ) -> Result<Learned> {
-        self.change(clock,"catalog_repair",|tx,s,at|{
+        self.change_in_room(clock,"catalog_repair",scope,|tx,s,at|{
             let (b,spec)=editor(tx,s,who,scope,at)?;
             let scoped=serde_json::to_string(scope)?;
             let version:Option<i64>=tx.query_row("SELECT edit_version FROM scope_repairs WHERE scope=?1 AND branch=?2 AND item=?3 AND token=?4 AND main_revision=?5 AND expires>?6",

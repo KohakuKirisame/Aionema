@@ -1788,3 +1788,248 @@ dialog::backdrop {
   white-space: pre-wrap;
   margin: 4px 0;
 }
+
+#life-branches-dialog {
+  width: min(940px, calc(100vw - 24px));
+  max-height: 92dvh;
+  padding: 0 clamp(16px, 3vw, 26px) 24px;
+  overflow-wrap: anywhere;
+  scroll-padding-top: 80px;
+  overscroll-behavior: contain;
+}
+#life-branches-dialog:has(#branch-view[hidden]) {
+  width: min(660px, calc(100vw - 24px));
+}
+#life-branches-dialog button {
+  min-height: 44px;
+}
+#life-branches-dialog .dialog-close button {
+  min-width: 44px;
+}
+#life-branches-dialog h3,
+#life-branches-dialog h4,
+#life-branches-dialog p {
+  margin: 8px 0;
+}
+#life-branches-dialog h3 {
+  font-size: 19px;
+  width: fit-content;
+}
+#life-branches-dialog h4 {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.branch-row,
+.branch-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.branch-actions {
+  justify-content: flex-end;
+}
+.branch-toolbar {
+  margin-top: 4px;
+}
+#branch-room {
+  flex: 1;
+}
+#branch-status:empty {
+  display: none;
+}
+#branch-status:not(.feedback) {
+  color: var(--action);
+  font-size: 14px;
+}
+#life-branches-dialog h3:focus-visible,
+#life-branches-title:focus-visible {
+  outline: 2px solid var(--action);
+  border-radius: 2px;
+}
+#branch-home > p {
+  color: var(--muted);
+  margin: 0 0 18px;
+}
+#branch-list {
+  margin-top: 12px;
+}
+.branch-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  justify-items: start;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  gap: 4px;
+  border: none;
+  border-top: 1px solid var(--line);
+  padding: 14px 6px;
+  border-radius: 0;
+}
+.branch-choice code {
+  grid-column: 1/-1;
+}
+#branch-form > label,
+#branch-form legend {
+  font-weight: 650;
+}
+#branch-name {
+  display: block;
+  margin: 6px 0 16px;
+  width: 100%;
+}
+#branch-form fieldset {
+  margin: 0 0 16px;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+#branch-form legend {
+  padding: 0;
+}
+#branch-sources {
+  max-height: 36dvh;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#branch-sources label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+  padding: 0 12px;
+  min-height: 48px;
+}
+#branch-sources label:has(:checked) {
+  background: var(--pale);
+}
+#branch-sources input {
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+  margin: 0;
+  accent-color: var(--action);
+}
+.branch-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 10px 0;
+  font-size: 14px;
+  white-space: pre-wrap;
+}
+.branch-entry + .branch-entry {
+  border-top: 1px solid var(--line);
+}
+#branch-review .branch-actions {
+  margin-top: 18px;
+}
+.branch-id,
+.branch-checkpoint code {
+  display: block;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.branch-id::before {
+  content: "LifeId ";
+}
+.branch-checkpoint summary {
+  color: var(--action);
+  cursor: pointer;
+  font-size: 14px;
+  min-height: 44px;
+  padding: 10px 0;
+}
+.branch-checkpoint code {
+  margin-bottom: 6px;
+}
+.branch-mode {
+  border-block: 1px solid var(--line);
+  padding-block: 10px;
+  margin-bottom: 6px;
+}
+.branch-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+.branch-compare > section {
+  min-width: 0;
+}
+.branch-feed {
+  margin-top: 12px;
+  height: clamp(196px, 32dvh, 370px);
+  overflow: auto;
+  background: var(--paper);
+  border-radius: 9px;
+  padding: 4px 14px 12px;
+  scrollbar-width: thin;
+}
+.branch-feed h5 {
+  margin: 10px 0 6px;
+  font-size: 13px;
+  color: var(--action);
+  font-weight: 650;
+}
+#branch-view:has(#branch-library[aria-pressed="true"]) .branch-feed {
+  height: clamp(256px, 40dvh, 480px);
+}
+.branch-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+.branch-line.own {
+  align-items: flex-end;
+}
+.branch-line .bodytext {
+  max-width: 94%;
+  padding: 7px 10px;
+  background: var(--surface);
+  font-size: 14px;
+}
+.branch-line.own .bodytext {
+  background: var(--pale);
+}
+#branch-message {
+  display: block;
+  width: 100%;
+  margin: 12px 0 6px;
+  resize: vertical;
+}
+@media (max-width: 760px) {
+  .branch-compare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .branch-choice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #branch-name,
+  #branch-message {
+    font-size: 16px;
+  }
+}
+@media (max-width: 570px) {
+  #chat .section-head:has(#life-branches-open:not([hidden])) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  #chat .chat-actions {
+    gap: 6px;
+  }
+  #chat .chat-actions button {
+    padding-inline: 10px;
+    min-height: 44px;
+  }
+  .branch-actions button {
+    padding-inline: 10px;
+  }
+}

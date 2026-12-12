@@ -19,6 +19,7 @@
     <script defer src="/app.js"></script>
     <script defer src="/archive-review.js"></script>
     <script defer src="/life-archive.js"></script>
+    <script defer src="/life-branches.js"></script>
     <script defer src="/learning-settings.js"></script>
   </head>
   <body>
@@ -169,6 +170,14 @@
               <h1 id="room-title">会话</h1>
             </div>
             <div class="rowhead chat-actions">
+              <button
+                id="life-branches-open"
+                type="button"
+                aria-haspopup="dialog"
+                hidden
+              >
+                独立分支
+              </button>
               <button id="chat-learning-settings" type="button" hidden>
                 会话设置
               </button>
@@ -305,6 +314,144 @@
         </section>
       </main>
     </div>
+    <dialog id="life-branches-dialog" aria-labelledby="life-branches-title">
+      <header class="life-archive-heading">
+        <h2 id="life-branches-title" tabindex="-1">独立生命分支</h2>
+        <form method="dialog" class="dialog-close">
+          <button aria-label="关闭独立生命分支">×</button>
+        </form>
+      </header>
+      <div class="branch-row branch-toolbar">
+        <span id="branch-room" class="small"></span>
+        <button id="branch-refresh" type="button" class="quiet">
+          重新读取
+        </button>
+      </div>
+      <p id="branch-status" tabindex="-1" role="status"></p>
+      <section id="branch-home" hidden>
+        <p>
+          独立分支拥有新的
+          LifeId，可在本机持续聊天和学习。临时对照实验请使用「学习目录」里的研究模式。
+        </p>
+        <div class="branch-row">
+          <h3 id="branch-list-title" tabindex="-1">我的分支</h3>
+          <button id="branch-new" type="button" class="primary">
+            新建分支
+          </button>
+        </div>
+        <div id="branch-list"></div>
+      </section>
+      <form id="branch-form" hidden>
+        <label for="branch-name">新生命的名字</label>
+        <input
+          id="branch-name"
+          required
+          autocomplete="off"
+          placeholder="输入与父主体和其他分支不同的名字"
+        />
+        <fieldset>
+          <legend>选择共享前史</legend>
+          <p class="small" id="branch-hint">
+            只列出你在本机当前会话中提供、有来源记录且允许共享的表达、黑话、记忆和表情。最多选择
+            64 条，也可以从空白开始。
+          </p>
+          <div id="branch-sources" aria-describedby="branch-hint"></div>
+        </fieldset>
+        <div class="branch-row">
+          <span id="branch-count" class="small" role="status"></span>
+          <div class="branch-actions">
+            <button type="button" id="branch-cancel">返回列表</button>
+            <button type="submit" class="primary" id="branch-preview">
+              预览分支
+            </button>
+          </div>
+        </div>
+      </form>
+      <section id="branch-review" hidden>
+        <h3 tabindex="-1" id="branch-review-title"></h3>
+        <div id="branch-preview-content"></div>
+        <p class="small">
+          确认后将创建独立生命。只有上方列出的资料会传给新生命。主线保密、撤回或擦除资料后，相关内容也会从分支移除。
+        </p>
+        <div class="branch-actions">
+          <button id="branch-edit" type="button">修改选择</button>
+          <button id="branch-create" type="button" class="primary">
+            确认创建独立分支
+          </button>
+        </div>
+      </section>
+      <section id="branch-view" hidden>
+        <div class="branch-row">
+          <h3 tabindex="-1" id="branch-view-title"></h3>
+          <button id="branch-back" type="button">返回列表</button>
+        </div>
+        <div id="branch-origin"></div>
+        <div class="branch-row branch-mode">
+          <div role="group" aria-label="对照内容">
+            <button
+              id="branch-timeline"
+              type="button"
+              class="type-filter"
+              aria-pressed="true"
+            >
+              时间线
+            </button>
+            <button
+              id="branch-library"
+              type="button"
+              class="type-filter"
+              aria-pressed="false"
+            >
+              学习目录
+            </button>
+          </div>
+          <span class="small">仅本机模拟 · 不调用外部模型、平台或工具</span>
+        </div>
+        <div class="branch-compare">
+          <section aria-labelledby="branch-child-title">
+            <h4 id="branch-child-title"></h4>
+            <code class="branch-id" id="branch-child-id"></code>
+            <div
+              class="branch-feed"
+              id="branch-child-feed"
+              tabindex="0"
+              role="region"
+              aria-labelledby="branch-child-title"
+            ></div>
+            <form id="branch-composer">
+              <label for="branch-message" class="sr"
+                >发送给子生命的模拟消息</label
+              >
+              <textarea
+                rows="2"
+                id="branch-message"
+                required
+                placeholder="只与子生命对话…"
+                maxlength="16384"
+              ></textarea>
+              <div class="branch-row">
+                <small class="meta">Shift + Enter 换行</small>
+                <button class="primary" id="branch-send" type="submit">
+                  模拟发送
+                </button>
+              </div>
+            </form>
+          </section>
+          <section aria-labelledby="branch-parent-title">
+            <h4 id="branch-parent-title"></h4>
+            <code class="branch-id" id="branch-parent-id"></code>
+            <div
+              class="branch-feed"
+              id="branch-parent-feed"
+              tabindex="0"
+              role="region"
+              aria-labelledby="branch-parent-title"
+            ></div>
+            <p class="small">主线对照只供查阅。返回会话即可与父主体聊天。</p>
+          </section>
+        </div>
+      </section>
+    </dialog>
     <dialog id="life-archive-dialog" aria-labelledby="life-archive-title">
       <header class="life-archive-heading">
         <h2 id="life-archive-title" tabindex="-1">生命档案</h2>
@@ -350,7 +497,7 @@
         <h3 id="life-export-title">下载当前主体</h3>
         <p id="life-archive-identity" class="archive-id"></p>
         <p>
-          档案包含日常账本中的会话和记忆，请妥善保管。临时研究会话和访问令牌不会随档案保存。
+          仅导出当前主体的会话和记忆，独立分支留在本机。档案不含临时研究会话和访问令牌，请妥善保管。
         </p>
         <button type="button" id="life-archive-export">下载 .lifebundle</button>
       </section>

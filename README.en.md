@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.12** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.12) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.13** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.13) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -19,6 +19,10 @@ Teach Aster a group expression or share a sticker, then ask about it later. The 
 ![Aionema operator console](assets/screens/console.png)
 
 **QQ and Telegram.** Native OneBot v11 and Telegram Bot API adapters carry mentions, replies, pictures and delivery receipts into the same scoped conversation. Both contracts have been exercised on loopback. [Connect a platform](docs/guides/platforms.en.md)
+
+## One promise, two histories
+
+Aster and Crescent both remember your promise to bring a star chart on Saturday. Only Aster knows where to watch the sky tonight. Only Crescent knows where to meet in the morning. Open their catalogs side by side to see where their histories diverged. [Create a life branch](docs/guides/chat.en.md#life-branches)
 
 ## Try a different history
 

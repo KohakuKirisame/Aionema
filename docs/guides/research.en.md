@@ -13,6 +13,10 @@ The question is whether an unaddressed invitation reaches the subject before the
 
 ![A scoped mainline repair preview](../../assets/screens/research.png)
 
+### Choose a branch for your experiment
+
+Research mode applies controlled interventions at a checkpoint and has time-limited edit rights. An independent life branch receives a fresh LifeId and a persistent record of its selected starting material. Record both LifeIds, the fork revision, source versions, subsequent conversations and withdrawals when comparing their behavior. [Create a life branch](chat.en.md#life-branches)
+
 ## Reproduce the run
 
 From a checkout of this repository, use Rust 1.85 or newer and a C compiler. Fetch the locked dependencies once, then run offline.

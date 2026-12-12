@@ -70,6 +70,15 @@ fn legacy_review_is_room_scoped_and_bound_to_the_admin_who_inspected_the_origina
         .unwrap();
     assert!(!list.to_string().contains(MARKER));
     let event = list["items"][0]["event"].as_str().unwrap();
+    let branches = format!("/api/rooms/{room}/branches");
+    let pending = host
+        .get(&branches)
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(pending["sources"], json!([]));
+    assert!(!pending.to_string().contains(MARKER));
     let cross = get_detail(&host, &other_path, event);
     assert_eq!(cross.status(), 404);
     assert!(!cross.text().unwrap().contains(MARKER));
@@ -102,6 +111,22 @@ fn legacy_review_is_room_scoped_and_bound_to_the_admin_who_inspected_the_origina
         .find(|v| v["detail"] == MARKER)
         .unwrap();
     assert_eq!(item["basis"], "inherited");
+    // Reviewing another speaker's material never creates a local authorship record.
+    let reviewed = host
+        .get(&branches)
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .unwrap();
+    assert_eq!(reviewed["sources"], json!([]));
+    assert!(
+        host.post(
+            &format!("{branches}/preview"),
+            json!({"name":"reviewed","items":[item["id"]]})
+        )
+        .status()
+        .is_client_error()
+    );
     assert!(host.catalog(other).is_empty());
     let latest: Value = get_detail(&host, &path, event).json().unwrap();
     assert_eq!(latest["history"][0]["action"], "verify");

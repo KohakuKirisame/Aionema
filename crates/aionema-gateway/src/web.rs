@@ -3,6 +3,7 @@
 use super::*;
 mod archive_review;
 mod binding;
+mod branches;
 #[cfg(feature = "ethos5m")]
 mod ethos;
 mod intake;
@@ -358,6 +359,7 @@ async fn add_room(State(app): State<App>, Json(x): Json<NewRoom>) -> Result<Json
         Ok(Json(Room {
             id: room_id(&scope),
             scope,
+            can_send: true,
         }))
     })
     .await
@@ -574,22 +576,24 @@ async fn send(
             return Err(HostError::Forbidden);
         }
         let id = event_id(&scope, &x.id)?;
-        ledger.receive_chat(
-            ChatInput {
-                platform_fingerprint: None,
-                reply_to: None,
-                platform_media: None,
-                id: id.clone(),
-                scope: scope.clone(),
-                speaker: format!("operator/{}", op.name),
-                display: op.name,
-                text: x.text,
-                addressed: true,
-                platform_time: None,
-                attachment: decode(x.attachment)?,
-            },
-            &WallClock,
-        )?;
+        let input = ChatInput {
+            platform_fingerprint: None,
+            reply_to: None,
+            platform_media: None,
+            id: id.clone(),
+            scope: scope.clone(),
+            speaker: format!("operator/{}", op.name),
+            display: op.name,
+            text: x.text,
+            addressed: true,
+            platform_time: None,
+            attachment: decode(x.attachment)?,
+        };
+        // Bind only the first accepted local observation to this account generation.
+        // Release the settings transaction before a provider or delivery can run.
+        app.settings()?.with_branch_operator(&who, |identity| {
+            Ok(ledger.receive_owned_chat(identity, input, &WallClock)?)
+        })?;
         let result = respond(&app, &mut ledger, &scope, &id, &mut ConsoleSender)?;
         let snap = ledger.snapshot()?;
         let decision = snap.trace().iter().rev().find_map(|t| {
@@ -816,6 +820,7 @@ pub fn router(app: App) -> Router {
             .route("/api/profiles", post(save_profile))
             .route("/api/profiles/active", post(select_profile))
             .merge(binding::routes())
+            .merge(branches::routes())
             .merge(intake::routes())
             .merge(learning_settings::routes())
             .merge(reflection::routes())
@@ -871,6 +876,15 @@ pub fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../web/life-archive.js"),
+                )
+            }),
+        )
+        .route(
+            "/life-branches.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/life-branches.js"),
                 )
             }),
         )

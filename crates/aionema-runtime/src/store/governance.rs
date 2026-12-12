@@ -118,7 +118,7 @@ fn purge_unreferenced_media(
     Ok(removed)
 }
 
-fn purge_checkpoints(tx: &Transaction<'_>, roots: &BTreeSet<String>) -> Result<usize> {
+pub(super) fn purge_checkpoints(tx: &Transaction<'_>, roots: &BTreeSet<String>) -> Result<usize> {
     let mut query = tx.prepare("SELECT revision,snapshot FROM checkpoints")?;
     let records = query.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
     let mut affected = Vec::new();
@@ -242,6 +242,10 @@ pub(super) fn erase_native(
         tx.execute(
             "INSERT OR IGNORE INTO erased_sources VALUES(?1,?2)",
             params![fingerprint(event_scope, key)?, at],
+        )?;
+        tx.execute(
+            "DELETE FROM console_source_owners WHERE fingerprint=?1",
+            [fingerprint(event_scope, key)?],
         )?;
         tx.execute("DELETE FROM platform_ingress WHERE event=?1", [key])?;
         super::archive::forget(tx, key)?;

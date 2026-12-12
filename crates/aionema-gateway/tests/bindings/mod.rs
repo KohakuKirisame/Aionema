@@ -106,7 +106,7 @@ impl Endpoint {
             worker: Some(worker),
         }
     }
-    fn count(&self) -> usize {
+    pub(super) fn count(&self) -> usize {
         self.calls.lock().unwrap().len()
     }
     pub(super) fn last_chat_context(&self) -> Value {

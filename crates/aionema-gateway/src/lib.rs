@@ -202,11 +202,12 @@ impl Model for LocalChat {
                     })
                 })
             {
-                return Ok(Choice::Reply(attributed(
-                    item,
-                    format!("{} · {}", item.label, item.detail),
-                    text,
-                )));
+                let summary = if item.label == item.detail {
+                    item.detail.clone()
+                } else {
+                    format!("{} · {}", item.label, item.detail)
+                };
+                return Ok(Choice::Reply(attributed(item, summary, text)));
             }
         }
         if view
@@ -244,6 +245,7 @@ impl Sender for ConsoleSender {
 pub struct Room {
     pub id: String,
     pub scope: Scope,
+    pub can_send: bool,
 }
 pub fn rooms(ledger: &Ledger) -> Result<Vec<Room>, HostError> {
     Ok(ledger
@@ -253,6 +255,7 @@ pub fn rooms(ledger: &Ledger) -> Result<Vec<Room>, HostError> {
         .map(|g| Room {
             id: room_id(&g.scope),
             scope: g.scope.clone(),
+            can_send: g.can_send,
         })
         .collect())
 }

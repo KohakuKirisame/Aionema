@@ -720,7 +720,7 @@ impl Ledger {
                 .map_err(|e| e.to_string())
         });
         let failed = generated.as_ref().err().cloned();
-        self.change(clock, "settle_model", |tx, state, at| {
+        self.change_in_room(clock, "settle_model", &topic.scope, |tx, state, at| {
             let a = state.attention.as_mut().ok_or(StoreError::Stale)?;
             let usage = meter.as_ref();
             let actual = usage.and_then(|m| m.total);
