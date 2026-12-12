@@ -5,6 +5,7 @@ mod canonical;
 pub mod continuity;
 mod exchange;
 mod instance;
+pub mod lifebundle;
 mod portable_zip;
 mod semantic;
 pub mod transfer;

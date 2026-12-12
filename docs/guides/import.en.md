@@ -2,6 +2,40 @@
 
 Deployers and authorized administrators can bring an old expression, a profile claim or a memory into a specific room. Aionema marks these records as inherited and retains the source ID and file fingerprint.
 
+<a id="life-archive"></a>
+
+## Restore a native life from one file
+
+1. Sign in as the deployer or an authorized administrator. Choose **生命档案** and download the current life as a `.lifebundle`.
+2. On the destination host, choose the file in **生命档案** and press **恢复到本机**. The original machine can be offline. Aionema checks the version, size, internal digests and native records automatically.
+3. The result shows the LifeId, local directory, snapshot time and ledger revision. Choose a room to inspect its catalog. If the running console belongs to a different life, the archive opens in `recovered/<LifeId>/` under the local data directory. Start the host with that directory to continue the conversation.
+
+```sh
+AIONEMA_DATA="/path/from/restore-result" AIONEMA_LISTEN="127.0.0.1:8788" ./aionema serve
+```
+
+A fresh destination generates a local administrator token on first launch. The console accepts archives up to 32 MiB with a 64 MiB expanded limit. The command-line tool accepts native payloads up to 256 MiB. The first command alone restores the archive. The other commands export an existing ledger or inspect a manifest.
+
+```sh
+./aionema-import life-restore Aster.lifebundle
+./aionema-import life-export /path/to/data/life.db Aster-backup.lifebundle
+./aionema-import life-inspect Aster.lifebundle
+```
+
+The file-only command creates `aionema-restored/<LifeId>/` in the current directory. An optional second argument selects a destination directory. On Windows, use `aionema-import.exe` and set `$env:AIONEMA_DATA` and `$env:AIONEMA_LISTEN` in PowerShell before starting `.\aionema.exe serve`.
+
+| Disposition | Result |
+| --- | --- |
+| `restored` | Created a new ledger with the archived LifeId. |
+| `advanced` | Atomically advanced an unchanged prior restoration to a proven successor. |
+| `preserved` | Kept the local ledger when data was already present, locally changed, withdrawn or divergent. The time and revision reflect the retained copy. |
+
+An archive carries the permitted life state, conversations, memories, media, provenance and known erasure markers. A restored offline shadow remains read-only. Manage credentials, external sending authority, outstanding actions, temporary research sessions, separate Ethos replay checkpoints and model weights independently. Configure platform accounts and model providers on the destination host.
+
+A v1 `.lifebundle` is a readable ZIP. Keep it private. Anyone holding the file can read its history. Changes made on the original host after export require a later snapshot. Restoring offline leaves the original machine’s running state outside the destination’s control.
+
+![Inspecting restored rooms in a synthetic life archive](../../assets/screens/life-archive.png)
+
 ## Review a file
 
 1. In the learning library (学习目录), choose **从文件导入**. The browser accepts files up to 2 MiB and 2,000 items. Larger inputs use the local executable.

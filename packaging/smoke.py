@@ -175,6 +175,21 @@ class Console:
         assert any(i["kind"] == "jargon" and i["label"] == "sunmark" for i in self.call(path+"/catalog")["items"])
         assert self.call("/api/rooms/"+state["rooms"][0]["id"]+"/learning-settings")["settings"] == default
 
+    def life_file(self, life):
+        request = urllib.request.Request(self.base+"/api/life-archive/export")
+        with self.client.open(request,timeout=20) as response:
+            assert response.headers.get_content_type() == "application/octet-stream"
+            assert response.headers.get_filename() == f"aionema-{life}.lifebundle"
+            data = response.read()
+        assert data.startswith(b"PK")
+        return data
+
+    def import_life(self, data):
+        request = urllib.request.Request(self.base+"/api/life-archive/restore", data=data,
+            headers={"X-Aionema-Request":"console", "Content-Type":"application/octet-stream","Origin":self.base})
+        with self.client.open(request,timeout=20) as response:
+            return json.load(response)
+
     def ready(self):
         for _ in range(120):
             try:
@@ -208,6 +223,10 @@ class Console:
         self.verify_import(state, seed)
         self.verify_pending_messages(state, seed)
         self.verify_learning_settings(state, seed)
+        if seed:
+            restored = self.import_life(self.life_file(state["life"]))
+            assert restored["disposition"] == "preserved" and restored["current"]
+            assert restored["life"] == state["life"]
         return state["life"]
 
 
@@ -446,6 +465,36 @@ def check_ethos(binary, root):
     call("replay",model,req,"--resume",saved,ok=False)
 
 
+def check_life_file(exe, importer, root, life, data):
+    """The source service has stopped. A single file restores into a new local directory."""
+    archive = root / "synthetic.lifebundle"
+    archive.write_bytes(data)
+    command = [importer, "life-restore", archive]
+    result = json.loads(subprocess.check_output(command, cwd=root, timeout=30))
+    assert result["life"] == life and result["disposition"] == "restored"
+    again = json.loads(subprocess.check_output(command, cwd=root, timeout=30))
+    assert again["disposition"] == "preserved" and again["revision"] == result["revision"]
+    directory = Path(result["data_directory"])
+    assert (directory / "life.db").is_file() and not (directory / "console.db").exists()
+    port = free_port()
+    token = str(uuid.uuid4())
+    env = dict(os.environ, AIONEMA_LISTEN=f"127.0.0.1:{port}", AIONEMA_DATA=str(directory),
+               AIONEMA_ADMIN_TOKEN=token, AIONEMA_NO_BROWSER="1")
+    with (root / "restored.log").open("wb") as stream:
+        process = subprocess.Popen([exe,"serve"],env=env,stdout=stream,stderr=stream)
+        try:
+            restored = Console(port)
+            assert restored.verify(token,False) == life
+            state = restored.call("/api/state")
+            assert state["profiles"]["items"] == []
+            room = state["rooms"][0]["id"]
+            answer = restored.call(f"/api/rooms/{room}/messages",
+                {"id":"after-file-only-restore","text":"What does moonstep mean?"})
+            assert "a night walk" in answer["messages"][-1]["text"]
+        finally:
+            stop(process)
+
+
 def native(package):
     sidecar = package.with_name(package.name + ".sha256")
     manifest = sidecar if sidecar.exists() else package.with_name("SHA256SUMS")
@@ -500,9 +549,11 @@ def native(package):
                         subprocess.run(launcher, cwd=folder, env=env, check=True, timeout=10, capture_output=True)
                     else:
                         assert life == identity
+                        data = console.life_file(life)
                 finally:
                     stop(process)
-        print(f"Verified launcher, health, authentication, chat, learning and restart for {package.name}")
+        check_life_file(exe, importer, tmp, identity, data)
+        print(f"Verified launcher, authentication, chat, learning, restart and file-only recovery for {package.name}")
 
 
 def check_document_context():

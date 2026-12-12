@@ -71,7 +71,7 @@ pub(in crate::store) fn migrate_reviews(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn validate_message(item: &Material) -> Result<()> {
+pub(in crate::store) fn validate_message(item: &Material) -> Result<()> {
     if item.status != Status::PendingReview && item.category != "legacy-message" {
         return Ok(());
     }
@@ -106,12 +106,15 @@ pub(super) fn validate_message(item: &Material) -> Result<()> {
 
 /// The archive namespace identifies the operator's logical source across backups. A file-row
 /// fingerprint also recognizes the identical physical source when a backup is renamed or repacked.
-pub(super) fn source_fingerprints(batch: &Batch, item: &Material) -> Result<BTreeSet<String>> {
+pub(in crate::store) fn source_fingerprints(
+    sources: &[String],
+    item: &Material,
+) -> Result<BTreeSet<String>> {
     let mut identities = BTreeSet::new();
     if item.category == "legacy-message" && item.status != Status::Deleted {
         let metadata = &item.metadata;
         let member = metadata["backup_member"]["sha256"].as_str();
-        for file in batch.sources.iter().map(String::as_str).chain(member) {
+        for file in sources.iter().map(String::as_str).chain(member) {
             if !valid_hash(file) {
                 return Err(bad("invalid source file digest"));
             }

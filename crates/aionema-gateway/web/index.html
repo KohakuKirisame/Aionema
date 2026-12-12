@@ -18,6 +18,7 @@
     <link rel="stylesheet" href="/app.css" />
     <script defer src="/app.js"></script>
     <script defer src="/archive-review.js"></script>
+    <script defer src="/life-archive.js"></script>
     <script defer src="/learning-settings.js"></script>
   </head>
   <body>
@@ -81,6 +82,9 @@
           </button>
           <button data-view="platforms">
             <span aria-hidden="true">↗</span>平台接入
+          </button>
+          <button type="button" id="life-archive-open" aria-haspopup="dialog">
+            <span aria-hidden="true">↓</span>生命档案
           </button>
         </nav>
         <div class="identity">
@@ -301,6 +305,56 @@
         </section>
       </main>
     </div>
+    <dialog id="life-archive-dialog" aria-labelledby="life-archive-title">
+      <header class="life-archive-heading">
+        <h2 id="life-archive-title" tabindex="-1">生命档案</h2>
+        <form method="dialog" class="dialog-close">
+          <button aria-label="关闭生命档案">×</button>
+        </form>
+      </header>
+      <div id="life-archive-result" class="life-archive-section"></div>
+      <section
+        id="life-archive-import"
+        class="life-archive-section"
+        aria-labelledby="life-restore-title"
+      >
+        <h3 id="life-restore-title">从文件恢复</h3>
+        <p>
+          只需导入文件，无需连接原设备。其他主体会恢复到独立目录。只有未经本机修改的恢复副本，才会随同源的新快照更新。
+        </p>
+        <form id="life-archive-form" class="fields">
+          <label for="life-archive-file">选择原生 .lifebundle 文件</label>
+          <input
+            type="file"
+            id="life-archive-file"
+            accept=".lifebundle"
+            aria-describedby="life-archive-limit"
+            required
+          />
+          <small id="life-archive-limit" class="meta"
+            >网页上限为 32 MiB，解压后为 64
+            MiB。更大的档案可用本机命令行恢复。</small
+          >
+          <button
+            type="submit"
+            class="primary"
+            id="life-archive-restore"
+            disabled
+          >
+            恢复到本机
+          </button>
+        </form>
+      </section>
+      <p class="feedback" id="life-archive-status" role="status"></p>
+      <section class="life-archive-section" aria-labelledby="life-export-title">
+        <h3 id="life-export-title">下载当前主体</h3>
+        <p id="life-archive-identity" class="archive-id"></p>
+        <p>
+          档案包含日常账本中的会话和记忆，请妥善保管。临时研究会话和访问令牌不会随档案保存。
+        </p>
+        <button type="button" id="life-archive-export">下载 .lifebundle</button>
+      </section>
+    </dialog>
     <dialog id="finder-dialog" aria-labelledby="finder-title">
       <form method="dialog" class="dialog-close">
         <button aria-label="关闭查找窗口">×</button>

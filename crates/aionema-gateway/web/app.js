@@ -39,6 +39,7 @@ function status(text) {
   $("status").hidden = !text;
 }
 function loginView() {
+  document.dispatchEvent(new Event("aionema-session-ended"));
   clearFinder();
   clearSources();
   bindingFetch++;
@@ -99,7 +100,7 @@ function date(ms) {
     minute: "2-digit",
   });
 }
-async function api(path, method = "GET", body) {
+async function request(path, method = "GET", body) {
   if (store.continuity && method !== "GET" && path !== "/api/logout")
     throw new Error("离线影子仅供查阅。");
   const opts = {
@@ -114,7 +115,10 @@ async function api(path, method = "GET", body) {
   ) {
     opts.headers["X-Aionema-Branch"] = store.research.branch;
   }
-  if (body !== undefined) {
+  if (body instanceof Blob) {
+    opts.headers["Content-Type"] = "application/octet-stream";
+    opts.body = body;
+  } else if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
@@ -132,6 +136,10 @@ async function api(path, method = "GET", body) {
     error.status = result.status;
     throw error;
   }
+  return result;
+}
+async function api(path, method = "GET", body) {
+  const result = await request(path, method, body);
   return result.status === 204 ? null : result.json();
 }
 async function initialize() {

@@ -153,6 +153,24 @@ fn standalone_hold(text: &str) -> bool {
     )
 }
 impl Subject {
+    /// Recheck model-extracted propositions and source-room controls when accepting an archive.
+    pub(crate) fn valid_archived_sources(&self) -> bool {
+        self.social.candidates.iter().all(|(id, candidate)| {
+            self.event(id).is_some_and(|e| {
+                original_proposition(e).as_ref() == Some(candidate)
+                    || candidate.grounded_in(&e.text)
+            })
+        }) && self.social.controls.iter().all(|c| {
+            self.event(&c.event).is_some_and(|e| {
+                e.text.trim_start().starts_with("/knowledge")
+                    && c.source.as_ref().is_none_or(|id| {
+                        self.event(id)
+                            .is_some_and(|v| v.scope == e.scope && v.speaker == e.speaker)
+                    })
+            })
+        })
+    }
+
     pub(crate) fn cross_invitation(&self, e: &Event, at: i64) -> bool {
         self.consider_knowledge(e, at)
             .iter()

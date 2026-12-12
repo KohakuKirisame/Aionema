@@ -10,6 +10,7 @@ mod delivery;
 pub mod editor;
 pub mod governance;
 pub mod learning;
+pub mod life_archive;
 pub mod reflection;
 pub mod reflection_rules;
 pub mod social;
@@ -30,7 +31,7 @@ pub use delivery::{DeliveryStatus, Lease, ReceiptLookup};
 
 const APPLICATION: i32 = 0x41494f4e;
 const FORMAT: u16 = 1;
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -204,8 +205,8 @@ impl Ledger {
         let application: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if objects != 0 || application != 0 || version != 0 {
-            if let Some(registration) =
-                registration.filter(|_| application == APPLICATION && version == SCHEMA_VERSION)
+            if let Some(registration) = registration
+                .filter(|_| application == APPLICATION && (11..=SCHEMA_VERSION).contains(&version))
             {
                 let state = Self::read(&tx)?;
                 if state.is_shadow()
@@ -219,17 +220,7 @@ impl Ledger {
             }
             return Err(StoreError::Occupied);
         }
-        tx.execute_batch("
-            CREATE TABLE life (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot TEXT NOT NULL,
-                wall_floor INTEGER NOT NULL, generation INTEGER NOT NULL DEFAULT 0, holder TEXT, expires INTEGER
-            );
-            CREATE TABLE journal (revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, operation TEXT NOT NULL);
-            CREATE TABLE checkpoints (revision INTEGER PRIMARY KEY, snapshot TEXT NOT NULL);
-            CREATE TABLE deliveries (question TEXT PRIMARY KEY, status TEXT NOT NULL);
-        ")?;
-        tx.pragma_update(None, "application_id", APPLICATION)?;
-        tx.pragma_update(None, "user_version", FORMAT)?;
+        Self::initialize_schema(&tx)?;
         let snapshot = Snapshot {
             format: FORMAT,
             revision: 1,
@@ -244,7 +235,6 @@ impl Ledger {
             "INSERT INTO life (singleton, snapshot, wall_floor) VALUES (1, ?1, ?2)",
             params![serde_json::to_string(&snapshot)?, at],
         )?;
-        study::migrate_tx(&tx)?;
         let operation = if let Some(registration) = registration {
             continuity::register(&tx, registration)?;
             "register_continuation"
@@ -255,8 +245,24 @@ impl Ledger {
             "INSERT INTO journal VALUES (1, ?1, ?2)",
             params![at, operation],
         )?;
+        life_archive::anchor(&tx, 1, &archive::digest(&snapshot)?)?;
         tx.commit()?;
         Self::configure(connection)
+    }
+
+    fn initialize_schema(tx: &Transaction<'_>) -> Result<()> {
+        tx.execute_batch("
+            CREATE TABLE life (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), snapshot TEXT NOT NULL,
+                wall_floor INTEGER NOT NULL, generation INTEGER NOT NULL DEFAULT 0, holder TEXT, expires INTEGER
+            );
+            CREATE TABLE journal (revision INTEGER PRIMARY KEY, at INTEGER NOT NULL, operation TEXT NOT NULL);
+            CREATE TABLE checkpoints (revision INTEGER PRIMARY KEY, snapshot TEXT NOT NULL);
+            CREATE TABLE deliveries (question TEXT PRIMARY KEY, status TEXT NOT NULL);
+        ")?;
+        tx.pragma_update(None, "application_id", APPLICATION)?;
+        tx.pragma_update(None, "user_version", FORMAT)?;
+        study::migrate_tx(tx)
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -436,15 +442,15 @@ impl Ledger {
         };
         tx.execute_batch("RELEASE state_change")?;
         if changed {
+            life_archive::retain_previous_anchor(&tx, snapshot.revision)?;
             if snapshot.is_shadow() && at > floor {
                 tx.execute("UPDATE life SET wall_floor=?1", [at])?;
             }
             snapshot.revision += 1;
             snapshot.committed_at = at;
-            tx.execute(
-                "UPDATE life SET snapshot=?1 WHERE singleton=1",
-                [serde_json::to_string(&snapshot)?],
-            )?;
+            let encoded = serde_json::to_string(&snapshot)?;
+            life_archive::anchor(&tx, snapshot.revision, &archive::sha(encoded.as_bytes()))?;
+            tx.execute("UPDATE life SET snapshot=?1 WHERE singleton=1", [encoded])?;
             tx.execute(
                 "INSERT INTO journal VALUES (?1, ?2, ?3)",
                 params![snapshot.revision, at, operation],

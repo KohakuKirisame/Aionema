@@ -101,3 +101,5 @@ Open **会话设置** and check the audience, platform and account. Expressions,
 For example, turn off jargon recommendations to stop supplying jargon catalog entries to ordinary replies in this room. Administrators can still inspect the entries. Authorized original messages remain in conversational context, so a model can understand a recently used word. Receipt verification, confidentiality, withdrawal and source scope still apply. Review the changes and save them for this room. Restoring built-in defaults also requires saving.
 
 ![Room-scoped learning and catalog recommendations in Aionema](../../assets/screens/room-learning.png)
+
+Move an existing life to another machine by opening a native archive in the console. [Life archives](import.en.md#life-archive)

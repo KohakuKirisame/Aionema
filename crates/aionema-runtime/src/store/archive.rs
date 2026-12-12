@@ -3,7 +3,7 @@ mod review;
 pub use review::{
     ArchiveReview, ArchiveReviewDetail, ReviewAction, ReviewChange, ReviewEntry, ReviewStatus,
 };
-pub(super) use review::{migrate_reviews, review_source};
+pub(super) use review::{migrate_reviews, review_source, source_fingerprints, validate_message};
 
 use super::*;
 use crate::{EVENT_VERSION, EventKind, Stage};
@@ -317,7 +317,7 @@ pub(super) fn evaluate(db: &Connection, s: &Snapshot, b: &Batch) -> Result<Impac
             None if v.projection.is_some() && v.status.available() => Decision::Add,
             None => Decision::Archive,
         };
-        let identities = review::source_fingerprints(b, v)?;
+        let identities = review::source_fingerprints(&b.sources, v)?;
         for fingerprint in &identities {
             if review_schema {
                 if let Some((owner, status)) = review::file_owner(db, fingerprint)? {
@@ -569,7 +569,7 @@ pub(super) fn write_plan(
         }
         // A later backup can contain the very same row. Its file fingerprint must
         // inherit this source's review and erasure under a future namespace.
-        let identities = review::source_fingerprints(batch, &row.item)?;
+        let identities = review::source_fingerprints(&batch.sources, &row.item)?;
         if !identities.is_empty() {
             let owner = key(&batch.namespace, &row.item.key)?;
             for fingerprint in identities {
@@ -614,7 +614,11 @@ fn recorded(db: &Connection, receipt: &str, batch_hash: &str) -> Result<bool> {
 }
 
 /// Only an individually admitted original message can become part of the old subject's history.
-fn attribution(state: &Snapshot, item: &Material, parents: Vec<String>) -> (EventKind, Basis) {
+pub(super) fn attribution(
+    state: &Snapshot,
+    item: &Material,
+    parents: Vec<String>,
+) -> (EventKind, Basis) {
     let category = item.category.clone();
     if state.is_shadow() && category == "legacy-message" {
         (EventKind::Continued { category, parents }, Basis::Continued)
@@ -732,7 +736,7 @@ fn apply_item(
     Ok(())
 }
 
-fn archive_speaker(
+pub(super) fn archive_speaker(
     namespace: &str,
     item: &Material,
     mapped_actor: &Option<String>,

@@ -50,7 +50,7 @@ impl Motivation {
         let id = self
             .last_id
             .max(self.goals.iter().map(|g| g.id).max().unwrap_or(0))
-            + 1;
+            .checked_add(1)?;
         self.last_id = id;
         self.goals.push(Goal {
             id,

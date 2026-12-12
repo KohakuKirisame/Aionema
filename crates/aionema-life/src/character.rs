@@ -69,6 +69,22 @@ pub struct Character {
 }
 
 impl Character {
+    /// Validate stored contributions before computing a score or applying another appraisal.
+    pub fn valid_history(&self, authorized: impl Fn(&Scope, &str) -> bool) -> bool {
+        self.traits.iter().all(|t| {
+            let mut used = std::collections::BTreeSet::new();
+            !t.key.target.trim().is_empty()
+                && t.revision < u64::MAX
+                && t.revision >= t.contributions.len() as u64
+                && t.contributions.iter().all(|(id, step)| {
+                    *step != 0
+                        && (-20..=20).contains(step)
+                        && used.insert(id)
+                        && authorized(&t.scope, id)
+                })
+        })
+    }
+
     pub fn get(&self, scope: &Scope, key: &TraitKey) -> Option<TraitView> {
         self.traits
             .iter()

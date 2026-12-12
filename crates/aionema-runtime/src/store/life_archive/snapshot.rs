@@ -1,0 +1,297 @@
+//! Check the same ownership and history invariants for the head and every checkpoint.
+use super::*;
+use crate::{EVENT_VERSION, EventKind, SourceKind, Stage};
+
+pub(super) fn verify(db: &Connection, s: &Snapshot, head: &Snapshot) -> Result<()> {
+    require(
+        s.format == FORMAT
+            && s.birth().version == 1
+            && s.birth() == head.birth()
+            && s.birth().at <= s.committed_at
+            && s.revision > 0
+            && s.revision <= head.revision
+            && !s.birth().profile.name.trim().is_empty()
+            && !s.birth().profile.source.trim().is_empty()
+            && s.shadow == head.shadow
+            && (!s.shadow || s.lifecycle == Lifecycle::Staged)
+            && s.subject.gate == head.subject.gate
+            && s.subject.grants.is_some()
+            && s.subject.pending.is_empty()
+            && s.subject.outbox.is_empty()
+            && s.outstanding_topics() == 0
+            && s.activity.lease_elapsed_ms == 0
+            && s.activity.active_ms <= head.activity.active_ms
+            && s.activity.active_ms < u64::MAX
+            && !s.subject.social.legacy
+            && s.subject
+                .bindings
+                .iter()
+                .all(|b| b.target.is_none() && b.version > 0)
+            && s.subject.social.permissions.iter().all(|p| !p.allowed),
+    )?;
+    if s.shadow {
+        require(
+            s.subject.persona.is_none()
+                && s.subject.bindings.is_empty()
+                && s.attention.is_none()
+                && s.trace().iter().all(|t| t.stage == Stage::Imported),
+        )?;
+    }
+    if let Some(b) = s.budget()? {
+        let known = |scope: &Scope| {
+            s.grants().iter().any(|g| {
+                let mut room = g.scope.clone();
+                room.topic = None;
+                room == *scope
+            })
+        };
+        require(
+            b.limits.batch_ms >= 0
+                && b.limits.window_ms > 0
+                && b.retained_bytes <= b.limits.retained_bytes
+                && b.by_conversation
+                    .iter()
+                    .all(|r| known(&r.scope) && r.bytes <= b.limits.conversation_bytes)
+                && b.by_conversation
+                    .iter()
+                    .try_fold(0_u64, |n, r| n.checked_add(r.bytes))
+                    == Some(b.retained_bytes)
+                && b.days.values().all(|d| {
+                    d.calls < u64::MAX
+                        && d.background_ms < u64::MAX
+                        && d.groups.iter().all(|g| known(&g.scope))
+                }),
+        )?;
+    }
+    for grants in [s.grants(), s.birth().profile.grants.as_slice()] {
+        let mut granted = BTreeSet::new();
+        for grant in grants {
+            require(
+                grant.scope.is_complete()
+                    && granted.insert(serde_json::to_string(&grant.scope)?)
+                    && (!grant.can_send
+                        || (!s.shadow
+                            && grant.scope.platform == "console"
+                            && head.subject.grant(&grant.scope).is_some_and(|g| g.can_send)))
+                    && head.subject.grant(&grant.scope).is_some(),
+            )?;
+        }
+    }
+    validation::scopes(&serde_json::to_value(&s.subject)?, s.grants())?;
+    let (at, retired): (i64, bool) = db.query_row(
+        "SELECT j.at,EXISTS(SELECT 1 FROM journal WHERE operation='terminate' AND revision<=?1)
+        FROM journal j JOIN native_history h ON j.revision=h.revision WHERE j.revision=?1",
+        [s.revision],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    require(at == s.committed_at && retired == (s.lifecycle == Lifecycle::Terminated))?;
+    let explicit:String=db.query_row("SELECT operation FROM journal WHERE revision<=?1
+        AND operation IN ('birth','register_continuation','activate','suspend','archive','terminate','sleep','rest')
+        ORDER BY revision DESC LIMIT 1",[s.revision],|r|r.get(0))?;
+    require(match explicit.as_str() {
+        "birth" | "register_continuation" => s.lifecycle == Lifecycle::Staged,
+        "activate" => matches!(
+            s.lifecycle,
+            Lifecycle::Active | Lifecycle::Resting | Lifecycle::Sleeping
+        ),
+        _ => s.lifecycle.operation() == explicit,
+    })?;
+    events(db, s, head)?;
+    memory(db, s, head)?;
+    social(s)
+}
+
+fn events(db: &Connection, s: &Snapshot, head: &Snapshot) -> Result<()> {
+    let mut observed = BTreeSet::new();
+    let mut attempts = BTreeSet::new();
+    let mut last = s.birth().at;
+    for row in s.trace() {
+        let e = s.event(&row.event).ok_or(StoreError::Format)?;
+        require(
+            row.at >= last
+                && row.at <= s.committed_at
+                && row.evidence.iter().all(|id| s.event(id).is_some()),
+        )?;
+        last = row.at;
+        if matches!(row.stage, Stage::Imported | Stage::Observed) {
+            require(
+                observed.insert(&e.id)
+                    && row.evidence.first() == Some(&e.id)
+                    && (row.stage == Stage::Imported)
+                        == matches!(
+                            e.kind,
+                            EventKind::Inherited { .. } | EventKind::Continued { .. }
+                        ),
+            )?;
+        } else {
+            require(observed.contains(&e.id))?;
+            if row.stage == Stage::Dispatching {
+                attempts.insert(&e.id);
+            }
+            if matches!(row.stage, Stage::Receipt(_)) {
+                require(attempts.contains(&e.id))?;
+            }
+        }
+    }
+    require(observed.len() == s.subject.events.len())?;
+    for (id, event) in &s.subject.events {
+        require(
+            !id.trim().is_empty()
+                && event.id == *id
+                && event.version == EVENT_VERSION
+                && !event.speaker.trim().is_empty()
+                && s.subject.grant(&event.scope).is_some()
+                && head.event(id) == Some(event)
+                && !governance::erased(db, &event.scope, id)?,
+        )?;
+        match &event.kind {
+            EventKind::Withdraw { .. } => return Err(StoreError::Format),
+            EventKind::Message {
+                display,
+                reply_to,
+                media,
+                ..
+            } => {
+                require(
+                    !display.trim().is_empty()
+                        && (!event.text.trim().is_empty() || media.is_some()),
+                )?;
+                if let Some(target) = reply_to.as_ref().and_then(|v| v.event.as_ref()) {
+                    require(
+                        target != id && s.event(target).is_some_and(|e| e.scope == event.scope),
+                    )?;
+                }
+                if let Some(m) = media {
+                    validation::media_ref(db, &event.scope, m)?;
+                }
+            }
+            EventKind::Continued { .. } => require(s.shadow)?,
+            EventKind::Statement { key, .. } => {
+                require(!key.trim().is_empty() && !event.text.trim().is_empty())?
+            }
+            EventKind::Answer { question } | EventKind::FollowUp { question } => {
+                require(
+                    !question.trim().is_empty()
+                        && s.event(question).is_none_or(|e| e.scope == event.scope),
+                )?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn memory(db: &Connection, s: &Snapshot, head: &Snapshot) -> Result<()> {
+    let same = |scope: &Scope, id: &str| s.event(id).is_some_and(|e| e.scope == *scope);
+    require(s.character().valid_history(same))?;
+    if let Some((id, _)) = &s.subject.persona {
+        require(s.event(id).is_some() && s.subject.persona == head.subject.persona)?;
+    }
+    for g in s.grants() {
+        let scope = &g.scope;
+        for goal in s.goals(scope) {
+            require(
+                goal.id > 0
+                    && !goal.evidence.is_empty()
+                    && goal.evidence.iter().all(|id| same(scope, id)),
+            )?;
+        }
+        let mut current = BTreeMap::new();
+        for fact in s.memory().catalog(scope) {
+            let e = s.event(&fact.event).ok_or(StoreError::Format)?;
+            let previous: Option<(&str, u64)> =
+                current.insert(&fact.key, (&fact.event, fact.version));
+            require(
+                e.scope == *scope
+                    && fact.version == previous.map_or(1, |(_, n)| n + 1)
+                    && fact.recorded_at <= s.committed_at,
+            )?;
+            match &e.kind {
+                EventKind::Statement {
+                    key,
+                    source,
+                    replaces,
+                } => require(
+                    fact.key == *key
+                        && fact.value == e.text
+                        && fact.source == *source
+                        && fact.speaker == e.speaker
+                        && fact.valid_from == e.platform_time
+                        && replaces.as_deref() == previous.map(|(id, _)| id),
+                )?,
+                EventKind::ResearchRevision {
+                    item,
+                    previous_version,
+                    ..
+                } => require(
+                    fact.source == SourceKind::ResearchEdit
+                        && item == &format!("fact:{}", fact.key)
+                        && *previous_version == fact.version - 1,
+                )?,
+                _ => return Err(StoreError::Format),
+            }
+        }
+    }
+    let mut versions = BTreeMap::new();
+    for item in s.subject.library.versions() {
+        let old = versions.insert(&item.id, item.version);
+        require(
+            item.version == old.map_or(1, |n| n + 1)
+                && !item.id.is_empty()
+                && !item.evidence.is_empty()
+                && item.evidence.iter().all(|id| same(&item.scope, id)),
+        )?;
+        if let Some(m) = &item.media {
+            validation::media_ref(db, &item.scope, m)?;
+        }
+    }
+    reflections::index(db, s)
+}
+
+fn social(s: &Snapshot) -> Result<()> {
+    require(s.subject.valid_archived_sources())?;
+    let social = &s.subject.social;
+    for (source, reason) in &social.holds {
+        let e = s.event(source).ok_or(StoreError::Format)?;
+        require(reason.is_empty() || s.event(reason).is_some_and(|r| r.scope == e.scope))?;
+    }
+    for p in &social.permissions {
+        require(
+            p.version > 0
+                && s.event(&p.source).is_some_and(|e| e.scope != p.target)
+                && (p.issued_by == "administrator" || s.event(&p.issued_by).is_some()),
+        )?;
+    }
+    for u in &social.uses {
+        require(
+            s.event(&u.request).is_some_and(|e| e.scope == u.target)
+                && s.event(&u.source).is_some_and(|e| e.scope != u.target)
+                && u.evidence.iter().all(|id| s.event(id).is_some()),
+        )?;
+    }
+    // Cycles in correction chains would make source lookup unbounded.
+    let mut checked = BTreeSet::new();
+    for start in social.superseded.keys() {
+        let mut path = BTreeSet::new();
+        let mut cursor = start;
+        while let Some(next) = social.superseded.get(cursor) {
+            if checked.contains(cursor) {
+                break;
+            }
+            let e = s.event(cursor).ok_or(StoreError::Format)?;
+            require(path.insert(cursor) && s.event(next).is_some_and(|n| n.scope == e.scope))?;
+            cursor = next;
+        }
+        checked.extend(path);
+    }
+    for grant in s.grants() {
+        let same = |id: &str| s.event(id).is_some_and(|e| e.scope == grant.scope);
+        for p in social.predictions.scoped(&grant.scope) {
+            require(same(&p.basis) && p.outcome.as_ref().is_none_or(|o| same(&o.evidence)))?;
+        }
+        for relation in social.relations.scoped(&grant.scope) {
+            require(relation.evidence.iter().all(|id| same(id)))?;
+        }
+    }
+    Ok(())
+}

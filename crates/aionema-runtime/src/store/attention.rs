@@ -120,6 +120,10 @@ fn size<T: Serialize>(v: &T) -> Result<u64> {
 }
 
 impl Attention {
+    pub(super) fn clear_archive_work(&mut self) {
+        self.topics.clear();
+    }
+
     pub(super) fn checkpoint_limit(&self) -> u64 {
         self.limits.checkpoint_bytes
     }

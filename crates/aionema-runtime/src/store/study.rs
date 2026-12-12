@@ -65,6 +65,9 @@ pub(super) fn migrate_tx(tx: &Transaction<'_>) -> Result<()> {
     if version <= 10 {
         super::continuity::migrate(tx)?;
     }
+    if version <= 11 {
+        super::life_archive::migrate(tx)?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }

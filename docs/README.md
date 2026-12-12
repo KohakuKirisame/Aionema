@@ -5,6 +5,7 @@
 | 一键包与 Docker · Native packages and Docker | [部署指南](guides/deploy.zh-CN.md) | [Deployment guide](guides/deploy.en.md) |
 | 交给部署助手 · Install with a deployment assistant | [部署 Prompt](guides/deploy-prompt.zh-CN.md) | [Deployment prompt](guides/deploy-prompt.en.md) |
 | 管理台聊天、学习目录与主体重启 · Chat, inspect learned material and reopen a life | [聊天机器人用户指南](guides/chat.zh-CN.md) | [Chat companion guide](guides/chat.en.md) |
+| 从单个文件恢复恒宇主体 · Restore a native life from one file | [生命档案](guides/import.zh-CN.md#life-archive) | [Life archives](guides/import.en.md#life-archive) |
 | 从旧档映射会话、预览并导入 · Review and import archived material | [旧档导入](guides/import.zh-CN.md) | [Archive import](guides/import.en.md) |
 | 可选持续人格推理 · Optional local personality inference | [Ethos5M 推理](guides/ethos.zh-CN.md) | [Ethos5M inference](guides/ethos.en.md) |
 | 复跑基线、核验证据与成本 · Reproduce a baseline and audit its evidence and cost | [科研使用指南](guides/research.zh-CN.md) | [Research guide](guides/research.en.md) |

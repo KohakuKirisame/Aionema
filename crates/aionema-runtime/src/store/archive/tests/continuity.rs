@@ -435,3 +435,111 @@ fn scope_changes_and_watermarks_commit_only_with_the_confirmed_file_and_revision
             .is_err()
     );
 }
+
+#[test]
+fn native_bundle_preserves_shadow_receipts_review_boundaries_and_retirement() {
+    use crate::store::life_archive::RestoreStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = shadow(&dir.path().join("source"));
+    let destination = dir.path().join("copy");
+    let (advance, source) = fixture();
+    let plan = commit(&mut db, &advance, &source);
+    let room = scope("first");
+    let raw = plan.results[0].event.as_ref().unwrap();
+    let first = db.export_life_archive().unwrap();
+    assert!(first.info().unwrap().shadow);
+    assert_eq!(
+        Ledger::restore_life_archive(&destination, &first).unwrap(),
+        RestoreStatus::Restored
+    );
+    let mut copy = Ledger::open(&destination).unwrap();
+    assert_eq!(
+        copy.continuity_status().unwrap(),
+        db.continuity_status().unwrap()
+    );
+    assert!(copy.snapshot().unwrap().event(raw).is_none());
+    assert!(
+        copy.snapshot()
+            .unwrap()
+            .grants()
+            .iter()
+            .all(|g| !g.can_send)
+    );
+    assert_eq!(
+        copy.archive_review(&room, raw)
+            .unwrap()
+            .unwrap()
+            .review
+            .status,
+        ReviewStatus::PendingReview
+    );
+    assert!(matches!(
+        copy.transition(Lifecycle::Active, &Timestamp(100)),
+        Err(StoreError::Shadow)
+    ));
+    assert!(matches!(
+        copy.acquire(120, &Timestamp(100)),
+        Err(StoreError::Shadow)
+    ));
+    let verify = |db: &mut Ledger, version, action| {
+        db.review_archive_entry(
+            &who("operator"),
+            &room,
+            raw,
+            ReviewChange {
+                version,
+                action,
+                reason: "synthetic check",
+            },
+            &Timestamp(12),
+        )
+        .unwrap()
+    };
+    let projection = verify(&mut db, 0, ReviewAction::Verify)
+        .review
+        .projection_event
+        .unwrap();
+    let rev = db.checkpoint().unwrap().revision();
+    let second = db.export_life_archive().unwrap();
+    assert_eq!(
+        Ledger::restore_life_archive(&destination, &second).unwrap(),
+        RestoreStatus::Advanced
+    );
+    assert!(matches!(
+        copy.snapshot().unwrap().event(&projection).unwrap().kind,
+        EventKind::Continued { .. }
+    ));
+    verify(&mut db, 1, ReviewAction::Revoke);
+    let third = db.export_life_archive().unwrap();
+    assert_eq!(
+        Ledger::restore_life_archive(&destination, &third).unwrap(),
+        RestoreStatus::Advanced
+    );
+    assert!(copy.snapshot().unwrap().event(&projection).is_none());
+    assert!(copy.load_checkpoint(rev).unwrap().is_none());
+    assert_eq!(
+        copy.archive_review(&room, raw)
+            .unwrap()
+            .unwrap()
+            .review
+            .status,
+        ReviewStatus::Revoked
+    );
+    assert_eq!(
+        Ledger::restore_life_archive(&destination, &second).unwrap(),
+        RestoreStatus::KeptLocal
+    );
+    db.erase_evidence(plan.life, &room, raw, &Timestamp(13))
+        .unwrap();
+    assert_eq!(
+        Ledger::restore_life_archive(&destination, &db.export_life_archive().unwrap()).unwrap(),
+        RestoreStatus::Advanced
+    );
+    assert!(copy.archive_review(&room, raw).unwrap().is_none());
+    assert!(
+        copy.preview_continuity(copy.snapshot().unwrap().revision(), &advance, &source)
+            .unwrap()
+            .replayed
+    );
+    assert!(copy.archive_review(&room, raw).unwrap().is_none());
+}

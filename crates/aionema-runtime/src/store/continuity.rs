@@ -16,6 +16,20 @@ pub struct Registration {
 }
 
 impl Registration {
+    pub(super) fn validate(&self) -> Result<()> {
+        if !label(&self.deployment, 256)
+            || !label(&self.source_id, 256)
+            || !label(&self.operator, 256)
+            || !label(&self.evidence, 4096)
+            || !hash(&self.initial_sha256)
+        {
+            return Err(invalid(
+                "continuity requires an attested source, an initial SHA-256 and receive-only grants",
+            ));
+        }
+        Ok(())
+    }
+
     /// Canonical archive namespace for this deployment and source ID.
     pub fn source_key(&self) -> Result<String> {
         digest(&(&self.deployment, &self.source_id))
@@ -120,16 +134,9 @@ impl Ledger {
         gate: Gate,
         registration: Registration,
     ) -> Result<Self> {
-        if !label(&registration.deployment, 256)
-            || !label(&registration.source_id, 256)
-            || !label(&registration.operator, 256)
-            || !label(&registration.evidence, 4096)
-            || !hash(&registration.initial_sha256)
-            || profile.grants.iter().any(|g| g.can_send)
-        {
-            return Err(invalid(
-                "continuity requires an attested source, an initial SHA-256 and receive-only grants",
-            ));
+        registration.validate()?;
+        if profile.grants.iter().any(|g| g.can_send) {
+            return Err(invalid("continuity grants must be receive-only"));
         }
         Self::create_native(path.as_ref(), profile, clock, gate, Some(&registration))
     }

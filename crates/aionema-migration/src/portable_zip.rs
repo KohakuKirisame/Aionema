@@ -51,7 +51,10 @@ pub struct Archive<'a> {
 }
 impl<'a> Archive<'a> {
     pub fn open(bytes: &'a [u8]) -> Result<Self> {
-        let count = member_count(bytes)?;
+        Self::open_counted(bytes, member_count(bytes)?)
+    }
+
+    fn open_counted(bytes: &'a [u8], count: usize) -> Result<Self> {
         let mut zip = ZipArchive::new(Cursor::new(bytes))?;
         if zip.len() != count || zip.offset() != 0 {
             return Err(bad("ambiguous ZIP member directory"));
@@ -97,6 +100,60 @@ impl<'a> Archive<'a> {
             return Err(bad("overlapping archive members"));
         }
         Ok(Self { zip, members })
+    }
+    /// Native V1 uses two regular entries with complete, matching local headers.
+    /// Keep this stricter profile separate from legacy and third-party ZIPs.
+    pub(crate) fn open_native(bytes: &'a [u8]) -> Result<Self> {
+        let count = member_count(bytes)?;
+        if count != 2 {
+            return Err(bad("native life archive has unexpected ZIP entries"));
+        }
+        let mut archive = Self::open_counted(bytes, count)?;
+        if archive.members.len() != count {
+            return Err(bad("native life archive expects regular ZIP files"));
+        }
+        let mut ranges = [(0, 0); 2];
+        for (i, range) in ranges.iter_mut().enumerate() {
+            let file = archive.zip.by_index_raw(i)?;
+            if file
+                .unix_mode()
+                .is_some_and(|mode| mode & 0o170000 == 0o040000)
+            {
+                return Err(bad("native life archive expects regular ZIP files"));
+            }
+            // zip reads names and sizes from the central directory. The seekable
+            // native writer also records them alongside each compressed member.
+            let header = |at: u64| {
+                bytes
+                    .get(usize::try_from(at).map_err(|_| Error::Zip)?..)
+                    .ok_or(Error::Zip)
+            };
+            let local = header(file.header_start())?;
+            let central = header(file.central_header_start())?;
+            // Only UTF-8 and Deflate level hints are used. Compare the shared
+            // fields from general-purpose flags through filename length.
+            const ALLOWED_FLAGS: u64 = (1 << 11) | (3 << 1);
+            if number(local, 6, 2)? & !ALLOWED_FLAGS != 0
+                || local.get(6..28) != central.get(8..30)
+                || local.get(30..30 + file.name_raw().len()) != Some(file.name_raw())
+            {
+                return Err(bad("native life ZIP headers disagree"));
+            }
+            *range = (
+                file.header_start(),
+                file.data_start()
+                    .and_then(|start| start.checked_add(file.compressed_size()))
+                    .ok_or(Error::Zip)?,
+            );
+        }
+        ranges.sort_unstable();
+        if ranges[0].0 != 0
+            || ranges[0].1 != ranges[1].0
+            || ranges[1].1 != archive.zip.central_directory_start()
+        {
+            return Err(bad("native life archive contains unlisted ZIP data"));
+        }
+        Ok(archive)
     }
     pub fn read(&mut self, name: &str, limit: u64) -> Result<Vec<u8>> {
         let expected = *self

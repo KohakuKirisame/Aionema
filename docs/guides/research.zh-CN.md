@@ -156,3 +156,5 @@ aionema-society --soak-stop study-week
 对照旧主体的多个封存快照时，记录来源登记键、LifeId、操作员声明水位、文件与逻辑快照指纹。只读影子中的有据旧消息沿用 `continued` 归属，外部资料继续标记为继承。影子不参与真实平台投递。[离线身份延续](import.zh-CN.md#offline-continuity)
 
 Ethos5M 影子探针可用同一组预编码样本比较作用域内的状态转移与候选排名。数值一致性、已训练权重的行为效果以及真实聊天的授权输入分别验收。[本地人格推理](ethos.zh-CN.md)
+
+生命档案保留日常主体及其获准的历史。复现实验时记录原始 LifeId、账本修订、档案摘要与恢复结果，并在目标账本新建研究会话。[单文件恢复](import.zh-CN.md#life-archive)

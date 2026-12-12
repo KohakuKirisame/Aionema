@@ -209,6 +209,16 @@ impl Proposition {
         }
         None
     }
+    /// Recheck a retained model proposal when the original candidate quote is no
+    /// longer stored. Both fragments must still be grounded in its source.
+    pub fn grounded_in(&self, text: &str) -> bool {
+        let lower = text.to_lowercase();
+        viable(&self.topic, &self.content)
+            && !confidential(text)
+            && lower.contains(&self.topic.to_lowercase())
+            && lower.contains(&self.content.to_lowercase())
+            && !self.content.eq_ignore_ascii_case(text.trim())
+    }
     pub fn from_candidate(c: Candidate, text: &str) -> Option<Self> {
         let topic = fragment(&c.topic);
         let value = fragment(&c.content);

@@ -1,7 +1,7 @@
-//! Command-line intake uses local files, a private SQLite staging copy and a review receipt.
+//! Offline native recovery from one file. Legacy intake uses a separate review receipt.
 use aionema_life::{BirthProfile, Scope};
 use aionema_migration::{
-    Error, Result, continuity, export_personality, inspect_file,
+    Error, Result, continuity, export_personality, inspect_file, lifebundle,
     transfer::{self, Mapping},
 };
 use aionema_runtime::{Clock, Gate, store::Ledger};
@@ -19,6 +19,10 @@ const HELP: &str = concat!(
     "aionema-import apply LEDGER FILE MAPPING.json RECEIPT\n",
     "aionema-import continuity-plan CUSTODY SOURCE DECLARATION.json MAPPING.json\n",
     "aionema-import continuity-apply CUSTODY SOURCE DECLARATION.json MAPPING.json RECEIPT\n",
+    "aionema-import life-export LEDGER ARCHIVE.lifebundle\n",
+    "aionema-import life-restore ARCHIVE.lifebundle [DATA_DIRECTORY]\n",
+    "    Defaults to ./aionema-restored/<LifeId>/life.db. Checks run automatically.\n",
+    "aionema-import life-inspect ARCHIVE.lifebundle    (optional, read-only)\n",
     "aionema-import list LEDGER SCOPE.json\n",
     "aionema-import record LEDGER SCOPE.json EVENT\n",
     "aionema-import export-persona LEDGER SCOPE.json EVENT",
@@ -103,6 +107,20 @@ fn run(a: &[String]) -> Result<Value> {
             mapping,
             receipt,
         ] => continuity_command(custody, source, declaration, mapping, Some(receipt)),
+        ["life-export", ledger, output] => Ok(serde_json::to_value(lifebundle::export_file(
+            Path::new(ledger),
+            Path::new(output),
+        )?)?),
+        ["life-inspect", file] => Ok(serde_json::to_value(lifebundle::inspect_file(Path::new(
+            file,
+        ))?)?),
+        ["life-restore", file] => Ok(serde_json::to_value(lifebundle::restore_file_default(
+            Path::new(file),
+        )?)?),
+        ["life-restore", file, data] => Ok(serde_json::to_value(lifebundle::restore_file(
+            Path::new(file),
+            Path::new(data),
+        )?)?),
         ["list", db, scope] => {
             let db = Ledger::open_read_only(db)?;
             let scope: Scope = read_json(scope)?;

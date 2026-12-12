@@ -7,6 +7,7 @@ mod binding;
 mod ethos;
 mod intake;
 mod learning_settings;
+mod life_archive;
 mod platforms;
 mod reflection;
 mod research;
@@ -34,6 +35,7 @@ pub struct App {
     pub data: PathBuf,
     shadow: bool,
     instance_marker: String,
+    archive_slots: Arc<tokio::sync::Semaphore>,
     serial: Arc<tokio::sync::Mutex<()>>,
     bridge: Option<[u8; 32]>,
     platforms: Arc<platforms::Platforms>,
@@ -56,6 +58,7 @@ impl App {
             data,
             shadow,
             instance_marker,
+            archive_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             serial: Default::default(),
             platforms: Arc::new(if shadow {
                 platforms::Platforms::default()
@@ -801,7 +804,8 @@ pub fn router(app: App) -> Router {
         .route("/api/rooms/{room}/catalog", get(catalog))
         .route("/api/rooms/{room}/catalog/{id}", get(detail))
         .route("/api/rooms/{room}/media/{digest}", get(media))
-        .merge(archive_review::routes(app.shadow));
+        .merge(archive_review::routes(app.shadow))
+        .merge(life_archive::routes(app.shadow));
     let protected = if app.shadow {
         queries
     } else {
@@ -858,6 +862,15 @@ pub fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("../web/learning-settings.js"),
+                )
+            }),
+        )
+        .route(
+            "/life-archive.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../web/life-archive.js"),
                 )
             }),
         )

@@ -41,6 +41,7 @@
 !/crates/aionema-gateway/web/app.css
 !/crates/aionema-gateway/web/app.js
 !/crates/aionema-gateway/web/archive-review.js
+!/crates/aionema-gateway/web/life-archive.js
 !/crates/aionema-gateway/web/learning-settings.js
 !/crates/aionema-gateway/tests/
 !/crates/aionema-gateway/tests/console.rs
@@ -105,3 +106,7 @@
 !/crates/aionema-gateway/tests/ethos/
 !/crates/aionema-gateway/tests/ethos/mod.rs
 !/assets/screens/ethos-probe.png
+!/crates/aionema-migration/tests/lifebundle_cli.rs
+!/crates/aionema-gateway/tests/life_archive/
+!/crates/aionema-gateway/tests/life_archive/mod.rs
+!/assets/screens/life-archive.png

@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_RELEASE_STRIP: symbols
   AIONEMA_BUILD_REVISION: ${{ github.sha }}
-  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.11/aionema-0.1.0-alpha.11-source.tar.gz
+  AIONEMA_BUILD_SOURCE_URL: https://github.com/KohakuKirisame/Aionema/releases/download/v0.1.0-alpha.12/aionema-0.1.0-alpha.12-source.tar.gz
 
 jobs:
   native:
@@ -46,7 +46,7 @@ jobs:
           cargo +1.85.0 test --release --locked -p aionema-gateway
           --features ethos5m --test console --target ${{ matrix.target }}
       - name: Verify the offline importer against pinned exporter fixtures
-        run: cargo +1.85.0 test --release --locked -p aionema-migration --test file_import --test instance_backup --test continuity_cli --target ${{ matrix.target }}
+        run: cargo +1.85.0 test --release --locked -p aionema-migration --test file_import --test instance_backup --test continuity_cli --test lifebundle_cli --target ${{ matrix.target }}
       - name: Verify the optional native personality backend
         run: >-
           cargo +1.85.0 test --release --locked -p aionema-life -p aionema-runtime

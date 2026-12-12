@@ -19,9 +19,9 @@
   <a href="docs/guides/research.zh-CN.md">复现实验</a> · <a href="docs/guides/research.en.md">Reproduce the study</a>
 </p>
 
-**0.1.0-alpha.11 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
+**0.1.0-alpha.12 预览版 · Preview.** Windows、macOS 和 Linux 提供一键启动包，也可以使用 Docker 或把部署 Prompt 交给你的助手。
 
-[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.11) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
+[下载预览版 · Downloads](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.12) · [中文部署指南](docs/guides/deploy.zh-CN.md) · [Deployment guide](docs/guides/deploy.en.md)
 
 **Ethos5M · 可选的持续人格核心。** 恒宇可以在本机载入冻结权重，让同一组候选面对不同的个体状态，再比较下一步行动的评分。预览版提供 FP32 推理、研究分支探针与可恢复的影子回放。
 
@@ -54,6 +54,8 @@ Change a phrase, a sticker or a memory on a checkpoint branch and inspect the ne
 **Follow an old phrase back to its source.** Map an archived entry to a room, review the result and ask Aster about it. Open the sources beside the reply to see the record that was available for that decision. [Archive import](docs/guides/import.en.md)
 
 **核实旧消息 · Verify historical receipt.** 旧聊天记录缺少收件依据时，原文先进入管理员档案。核实后可以引用，撤销后停止使用。 Historical messages with uncertain delivery enter the administrator archive. Verification makes a source available to its room, and withdrawal removes it from recall.
+
+**只用一个文件，接着聊。** 从管理台下载 `.lifebundle`。换台机器，导入它，就能找回同一个 LifeId 和已保存的会话资料。Restore a life from one file, even when the previous machine is offline. [恢复指南](docs/guides/import.zh-CN.md#life-archive) · [Restore a life](docs/guides/import.en.md#life-archive)
 
 **多份备份，同一个旧主体。** 登记旧部署的稳定来源后，新旧快照沿用同一 LifeId。管理员可以在只读影子工作台核对历史和收件依据。Register a source once and inspect its later snapshots under the same life identity. [中文说明](docs/guides/import.zh-CN.md#offline-continuity) · [Offline continuity](docs/guides/import.en.md#offline-continuity)
 

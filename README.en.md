@@ -10,7 +10,7 @@
 
 <p align="center"><a href="docs/guides/chat.en.md">Meet Aster</a> &nbsp;·&nbsp; <a href="docs/guides/research.en.md">Reproduce the study</a></p>
 
-**Preview 0.1.0-alpha.11** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.11) · [Deployment guide](docs/guides/deploy.en.md)
+**Preview 0.1.0-alpha.12** ships one-click packages for Windows, macOS and Linux, a Docker Compose deployment and a ready-to-use deployment prompt. [Download the preview](https://github.com/KohakuKirisame/Aionema/releases/tag/v0.1.0-alpha.12) · [Deployment guide](docs/guides/deploy.en.md)
 
 ## A conversation that leaves a record
 
@@ -70,6 +70,8 @@ The south observer passes a watchword to the north observer. Later, the other ob
 **Ethos5M makes persistent personality state inspectable.** Compare how different histories score the same candidates using a frozen local model. The optional backend supports FP32 replay, state checkpoints and a console research probe. Ordinary lives use structured personality by default. [Optional personality inference](docs/guides/ethos.en.md)
 
 Inspect the actual inference settings and check every prediction head against the publisher’s reference vectors. The first trained export passed all five supplied numerical cases.
+
+**Pick up the conversation on another machine.** Export one `.lifebundle` from the console and restore the same life, its memories and conversation history on a new host. The original host can be offline. [Restore a life](docs/guides/import.en.md#life-archive)
 
 **Bring an old phrase into the next conversation.** Select an expression from a MaiBot archive, review the destination and import it. Ask Aster what the phrase means and open the sources beside its reply. Ctrl/Cmd K finds authorized rooms and material from the current conversation. [Review an archive](docs/guides/import.en.md)
 

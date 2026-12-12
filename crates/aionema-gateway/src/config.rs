@@ -182,6 +182,19 @@ impl Settings {
         tx.commit()?;
         Ok((session, op))
     }
+    pub(crate) fn with_operator<T>(
+        &mut self,
+        who: &aionema_runtime::store::editor::EditorIdentity,
+        operation: impl FnOnce() -> Result<T, HostError>,
+    ) -> Result<T, HostError> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::login_expiry(&tx, who)?;
+        let result = operation()?;
+        tx.commit()?;
+        Ok(result)
+    }
     pub fn session(&self, token: &str) -> Result<Operator, HostError> {
         self.conn.query_row("SELECT o.name,o.owner FROM sessions s JOIN operators o ON s.name=o.name WHERE s.digest=?1 AND s.expires>?2",
             params![digest(token),now()],|r|Ok(Operator{name:r.get(0)?,owner:r.get(1)?})).optional()?.ok_or(HostError::Unauthorized)

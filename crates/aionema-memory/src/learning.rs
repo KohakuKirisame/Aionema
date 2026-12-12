@@ -210,6 +210,10 @@ impl Library {
             .filter_map(|v| v.media.as_ref().map(|m| m.digest.clone()))
             .collect()
     }
+    /// All retained versions, including superseded evidence used by historical reports.
+    pub fn versions(&self) -> impl Iterator<Item = &Learned> {
+        self.versions.iter()
+    }
     pub fn all(&self, scope: &Scope) -> Vec<&Learned> {
         let mut latest = std::collections::BTreeMap::new();
         for v in self.versions.iter().filter(|v| v.scope == *scope) {
